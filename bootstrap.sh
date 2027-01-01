@@ -1,6 +1,6 @@
 #!/usr/bin/env zsh
 
-trap 'exit 1' INT
+trap 'exit 1' INT HUP TERM
 
 typeset -x DOTFILES_DIR="$(cd -- "$(dirname -- "$0")" && pwd)"
 typeset -ga FAILED_COMMANDS=()
@@ -19,17 +19,18 @@ typeset -g RUN_CI=false
 
 typeset -ga QUALIFIER_FLAGS=("-v" "-vv" "--verbose" "--force")
 typeset -ga MAIN_FLAGS=("--all" "--ci" "--dry-run")
+# Canonical execution order, independent of argument or preset order.
 typeset -ga DOMAIN_FLAGS=(
 	"--hello"
+	"--brew"
+	"--apps-install"
+	"--apps-config"
 	"--zsh"
 	"--git"
 	"--nvim"
 	"--data"
-	"--macos"
-	"--brew"
-	"--apps-install"
-	"--apps-config"
 	"--dev"
+	"--macos"
 	"--rsync"
 )
 typeset -ga ALL_DOMAIN_FLAGS=(
@@ -110,11 +111,11 @@ function parse_args {
 					fail_with_usage "💥 --computer_name requires a non-empty value."
 				fi
 				;;
-			--hello|--zsh|--git|--nvim|--data|--macos|--brew|--apps-install|--apps-config|--dev|--rsync)
-				ARG_ARRAY+=("$1")
-				;;
 			*)
-				fail_with_usage "💥 Unrecognized argument: $1"
+				if ! array_contains "$1" "${DOMAIN_FLAGS[@]}"; then
+					fail_with_usage "💥 Unrecognized argument: $1"
+				fi
+				ARG_ARRAY+=("$1")
 				;;
 		esac
 		shift
@@ -140,7 +141,8 @@ function parse_args {
 		fail_with_usage "💥 No setup domains were selected."
 	fi
 
-	dedupe_array ARG_ARRAY
+	# Intersect in DOMAIN_FLAGS order so each selected domain runs once.
+	ARG_ARRAY=("${(@)DOMAIN_FLAGS:*ARG_ARRAY}")
 
 	if [[ "$VERBOSE_LEVEL" -ge 2 ]]; then
 		alias try='try -vv'
@@ -170,13 +172,13 @@ function confirm_preset {
 
 		echo ""
 		echo "⚠️   Running bootstrap with --all! ⚠️"
-		echo "	${ALL_DOMAIN_FLAGS[*]}"
+		echo "	${ARG_ARRAY[*]}"
 	fi
 
 	if [[ "$RUN_CI" == true ]]; then
 		echo ""
 		echo "🔬 Running bootstrap for testing with the following args: 🧪"
-		echo "	${CI_DOMAIN_FLAGS[*]}"
+		echo "	${ARG_ARRAY[*]}"
 	fi
 }
 
@@ -198,15 +200,6 @@ function configure_runtime_paths {
 			check_redirected_paths "$HOME/dev" "$XDG_CONFIG_HOME/worktrunk" \
 				"$GH_CONFIG_DIR"/{config,hosts}.yml "$XDG_STATE_HOME/gh/device-id" "$XDG_CACHE_HOME/gh" || exit 1
 		fi
-		mkdir -p "$HOME" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" || exit 1
-
-		echo ""
-		echo "🧪 Running bootstrap with redirected home: $HOME"
-	fi
-
-	if is_dry_run; then
-		echo ""
-		echo "🏃 Running bootstrap as dry run. Nothing will be installed or modified... 🛡️"
 	fi
 }
 
@@ -251,12 +244,6 @@ function selection_requires_brew_bootstrap {
 }
 
 function install_prerequisites {
-	if is_dry_run; then
-		detect_brew_prefix
-		add_brew_paths
-		return 0
-	fi
-
 	if ! selection_requires_brew_bootstrap; then
 		detect_brew_prefix
 		add_brew_paths
@@ -316,45 +303,44 @@ function validate_execution_plan {
 }
 
 function ensure_sudo_if_needed {
-	if ! args_contain '--macos' && ! args_contain '--brew'; then
-		return 0
-	fi
-
-	if ! sudo -n true 2>/dev/null; then
-		echo ""
-		echo "🔐 Args --macos & --brew require sudo to run. 🔐"
+	if args_contain '--zsh'; then
 		ask_for_sudo
+	elif args_contain '--macos' || args_contain '--brew'; then
+		if ! sudo -n true 2>/dev/null; then
+			echo ""
+			echo "🔐 Args --macos & --brew require sudo to run. 🔐"
+			ask_for_sudo
+		fi
 	fi
 }
 
-function run_bootstrap {
-	if args_contain '--hello'; then
+typeset -g sudo_keepalive_pid=""
+function stop_sudo_keepalive {
+	if [[ -n "$sudo_keepalive_pid" ]]; then
+		kill "$sudo_keepalive_pid" 2>/dev/null
+		wait "$sudo_keepalive_pid" 2>/dev/null
+		sudo_keepalive_pid=""
+	fi
+}
+
+function run_domain {
+	if [[ "$1" == --hello ]]; then
 		print_section 'Starting Hello, World! script'
 		print_action "Make sure we're good to go"
 		try echo 'Hello, World!'
 		try echo "Let's get moving!"
 		try_can_fail false
-	fi
-
-	if args_contain '--brew'; then
+	elif [[ "$1" == --brew ]]; then
 		print_section 'Starting brew configuration script'
 		source "$DOTFILES_DIR/scripts/brew.sh"
-	fi
-
-	if args_contain '--apps-install'; then
+	elif [[ "$1" == --apps-install ]]; then
 		print_section 'Starting applications installation script'
 		source "$DOTFILES_DIR/scripts/apps.sh"
-	fi
-
-	if args_contain '--apps-config'; then
+	elif [[ "$1" == --apps-config ]]; then
 		print_section 'Starting applications configuration script'
 		source "$DOTFILES_DIR/scripts/apps_config.sh"
-	fi
-
-	if args_contain '--zsh'; then
+	elif [[ "$1" == --zsh ]]; then
 		print_section 'Starting zsh configuration script'
-
-		ask_for_sudo
 
 		if [ -n "$BREW_PREFIX" ] && ! fgrep -q "${BREW_PREFIX}/bin/zsh" /etc/shells; then
 			print_action 'Setting brew zsh as default shell'
@@ -374,9 +360,7 @@ function run_bootstrap {
 
 		print_action 'Symlink config files'
 		link_zsh_config
-	fi
-
-	if args_contain '--git'; then
+	elif [[ "$1" == --git ]]; then
 		print_section 'Starting git configuration script'
 		print_action 'Symlink git config'
 		try safe_link "$DOTFILES_DIR/git" "${XDG_CONFIG_HOME:-$HOME/.config}/git"
@@ -384,9 +368,7 @@ function run_bootstrap {
 		try mkdir -p "$HOME/.gnupg"
 		try chmod 700 "$HOME/.gnupg"
 		try safe_link "$DOTFILES_DIR/gnupg/gpg-agent.conf" "$HOME/.gnupg/gpg-agent.conf"
-	fi
-
-	if args_contain '--nvim'; then
+	elif [[ "$1" == --nvim ]]; then
 		nvim_config_path="${XDG_CONFIG_HOME:-$HOME/.config}/nvim"
 
 		print_section 'Starting neovim configuration script'
@@ -396,27 +378,20 @@ function run_bootstrap {
 			print_action 'Git clone neovim config'
 			try git clone --recursive https://github.com/ladislas/nvim "$nvim_config_path"
 		fi
-	fi
-
-	if args_contain '--data'; then
+	elif [[ "$1" == --data ]]; then
 		print_section 'Starting XDG Data configuration script'
 		print_action 'Symlink config files'
 		for source_path in "$DOTFILES_DIR"/data/*; do
 			try safe_link "$source_path" "${XDG_DATA_HOME:-$HOME/.local/share}/$(basename -- "$source_path")"
 		done
-	fi
-
-	if args_contain '--dev'; then
+	elif [[ "$1" == --dev ]]; then
 		print_section 'Starting personnal dev configuration script'
 		source "$DOTFILES_DIR/scripts/dev.sh"
-	fi
-
-	if args_contain '--macos'; then
+	elif [[ "$1" == --macos ]]; then
 		print_section 'Starting macOS configuration script'
 		source "$DOTFILES_DIR/scripts/macos.sh"
-	fi
-
-	if args_contain '--rsync'; then
+		stop_sudo_keepalive
+	elif [[ "$1" == --rsync ]]; then
 		print_section 'Starting rsync configuration script'
 		source "$DOTFILES_DIR/scripts/rsync_config.sh"
 	fi
@@ -424,13 +399,25 @@ function run_bootstrap {
 
 parse_args "$@"
 validate_execution_plan
+configure_runtime_paths
+if [[ "$DRY_RUN" == true ]]; then
+	printf 'Execution plan: %s\n' "${ARG_ARRAY[*]}"
+	exit 0
+fi
+
 confirm_preset
+ensure_sudo_if_needed
 
 typeset -gx TEMP_FILE
 TEMP_FILE="$(mktemp)" || exit 1
-trap 'rm -f "$TEMP_FILE"' EXIT HUP TERM
-configure_runtime_paths
+trap 'stop_sudo_keepalive; rm -f "$TEMP_FILE"' EXIT
+if in_sandbox; then
+	mkdir -p "$HOME" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" || exit 1
+	echo ""
+	echo "🧪 Running bootstrap with redirected home: $HOME"
+fi
 install_prerequisites
-ensure_sudo_if_needed
-run_bootstrap
+for domain in "${ARG_ARRAY[@]}"; do
+	run_domain "$domain"
+done
 list_failed_commands

@@ -28,11 +28,6 @@ fi
 command_display="$*"
 printf 'Running %s ... ' "$command_display"
 
-if is_dry_run; then
-	echo '✅ (dry run)'
-	return 0
-fi
-
 : > "$TEMP_FILE"
 start_seconds=$(date +%s)
 "$@" > "$TEMP_FILE" 2>&1

@@ -13,11 +13,15 @@ touch data/sample
 # Only expose fixture commands. Keep the real parser, plan checks and dispatcher.
 ln -s /usr/bin/dirname bin/dirname
 ln -s /usr/bin/basename bin/basename
-for cmd in mktemp mkdir brew gls sudo git gh curl chsh rm; do
+for cmd in mktemp mkdir brew gls sudo git gh curl chsh rm open osascript defaults rsync; do
   printf '%s\n' '#!/bin/sh' 'echo "${0##*/} $*" >> calls' >"bin/$cmd"
   chmod +x "bin/$cmd"
 done
 printf '%s\n' 'echo "$HOME/temp"' >>bin/mktemp
+cat >>bin/sudo <<'STUBS'
+if [ "$DENY" = yes ]; then exit 1; fi
+if [ "$*" = '-n true' ] && [ -f started ]; then echo "$PPID" >worker; fi
+STUBS
 cat >scripts/helpers/try.sh <<'STUBS'
 echo "try $*" >> calls
 case "$1 $2" in
@@ -33,7 +37,6 @@ for script in brew apps apps_config dev macos rsync_config; do
 done
 cat >>scripts/helpers/include.sh <<'STUBS'
 function read { echo confirm >> calls; builtin read "$@"; }
-function ask_for_sudo { echo sudo >> calls; }
 function list_failed_commands { echo "${ARG_ARRAY[*]}|${CI:-}" > plan; }
 STUBS
 
@@ -43,7 +46,8 @@ run() {
   : >plan
   result=0
   env -i PATH="$work/bin" HOME="$work/home" ZDOTDIR="$work/home" ZSH_LOCAL_RC="$work/home/local.zsh" \
-    CI="${ci:-}" BOOTSTRAP_HOME="${redirect:-}" /bin/zsh -f ./bootstrap.sh "$@" \
+    CI="${ci:-}" DENY="${deny:-}" BOOTSTRAP_HOME="${redirect:-}" OUTCOME="${outcome:-}" \
+    /bin/zsh -f ./bootstrap.sh "$@" \
     <<<"${answer:-y}" >output 2>&1 || result=$?
 }
 
@@ -61,6 +65,10 @@ reject() {
 accept() {
   local expected="$1" order="$2"
   shift 2
+  run --dry-run "$@"
+  [[ $result == 0 && ! -s calls && ! -s domains && ! -s plan ]] || fail "preview entered setup: $*"
+  [[ $(<output) == "Execution plan: $expected" ]] || fail "wrong preview: $*"
+
   run "$@"
   [[ $result == 0 && $(<plan) == "$expected|${ci:-}" ]] || fail "wrong plan: $*"
   [[ $(paste -sd ' ' domains) == "$order" ]] || fail "wrong execution order: $*"
@@ -68,6 +76,8 @@ accept() {
 
 reject
 reject --force --dry-run -v
+reject --dry-run --rsync --apps-config
+grep -Fq 'Cannot combine desktop apply' output || fail 'missing preview conflict diagnostic'
 reject --wat
 reject --macos
 reject --macos --computer_name=
@@ -87,7 +97,15 @@ for force in '' --force; do
   done
 done
 
-all='--hello --zsh --git --nvim --data --macos --brew --apps-install --dev'
+for domain in --brew --macos --zsh; do
+  deny=yes run --hello "$domain" --computer_name=test
+  [[ $result == 1 && ! -s domains && ! -s plan ]] || fail "expected authorization failure before setup: $domain (status $result)"
+  grep -qx 'sudo -v' calls || fail "missing authorization request: $domain"
+  grep -q 'sudo authorization failed' output || fail "missing authorization diagnostic: $domain"
+  if grep -Eq '^(brew|curl|try) ' calls; then fail "setup before authorization: $domain"; fi
+done
+
+all='--hello --brew --apps-install --zsh --git --nvim --data --dev --macos'
 order='hello brew apps zsh git nvim data dev macos'
 accept "$all" "$order" --all --computer_name=test
 grep -qx confirm calls || fail 'missing confirmation'
@@ -98,6 +116,43 @@ answer=n run --all --computer_name=test
 
 accept '--hello --git --nvim --data --dev' 'hello git nvim data dev' --ci --ci
 ci=true accept '--git' git --git --git
-accept '--dev --apps-config --brew' 'brew apps_config dev' --dev --apps-config --brew --apps-config
-accept '--rsync --macos --git' 'git macos rsync_config' --rsync --macos --computer_name=test --git --rsync
+accept '--brew --apps-config --dev' 'brew apps_config dev' --dev --apps-config --brew --apps-config
+accept '--git --macos --rsync' 'git macos rsync_config' --rsync --macos --computer_name=test --git --rsync
+# Exercise the real renewal loop, but stub every macOS action. Record the
+# renewing shell, not the initial sudo probe by bootstrap itself.
+cp "$root/scripts/macos.sh" scripts/macos.sh
+cat >scripts/helpers/try.sh <<'STUBS'
+if [[ $1 == osascript ]]; then
+  : >started
+elif [[ $1 == open && ! -f checked ]]; then
+  : >checked
+  for i in {1..100}; do
+    [[ -s worker ]] && break
+    /bin/sleep 0.01
+  done
+  [[ -s worker ]] || exit 2
+  case $OUTCOME in
+    failure) exit 1 ;;
+    INT|TERM|HUP) kill -s "$OUTCOME" "$$" ;;
+  esac
+fi
+STUBS
+run --dry-run --macos --computer_name=test
+[[ $result == 0 && ! -s calls && ! -e started && ! -e worker ]] || fail 'preview started macOS setup'
+
+for outcome in success failure INT TERM HUP; do
+  rm -f started checked worker
+  run --macos --computer_name=test
+  [[ -s worker && -f checked ]] || fail "renewal never started: $outcome"
+  pid=$(<worker)
+  if kill -0 "$pid" 2>/dev/null; then
+    kill "$pid" 2>/dev/null || true
+    fail "renewal survived: $outcome"
+  fi
+  if [[ $outcome == success ]]; then
+    [[ $result == 0 ]] || fail 'macOS setup failed'
+  else
+    [[ $result == 1 && ! -s plan ]] || fail "setup continued: $outcome"
+  fi
+done
 echo 'Bootstrap selection checks passed.'

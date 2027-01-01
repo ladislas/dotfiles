@@ -13,9 +13,8 @@ Bootstrap exports or initializes the following values before domain scripts run:
 - `XDG_DATA_HOME`: data root for user-scoped files
 - `BREW_PREFIX`: Homebrew prefix when Homebrew is installed or detected
 - `COMPUTER_NAME`: machine name provided through `--computer_name=<value>`
-- `DRY_RUN`: `true` when `--dry-run` was requested
 - `BOOTSTRAP_HOME`: optional target home for user-scoped paths
-- `ARG_ARRAY`: normalized list of selected setup domain flags
+- `ARG_ARRAY`: selected domains, once each in execution order
 
 ## Validation limits
 
@@ -39,9 +38,16 @@ pass. Failures report the phase and check or command status in CI logs, not raw 
 To explicitly replace matching aliases, review the file and run
 `gh alias import config/gh/aliases.yml --clobber` yourself from the checkout.
 
-`--dry-run` only previews commands that honor it. Test in a disposable checkout and home with
-isolated tool configuration and stubs for external side effects. Inspect targets and backups
-before retrying a failed step; bootstrap does not roll back earlier changes.
+## Preview and exit status
+
+`--dry-run` uses the same selection, computer-name and redirected-path checks as a real run.
+It prints `ARG_ARRAY` and exits 0 before confirmation, temporary files, directory creation, Homebrew
+discovery or installation, sudo, background renewal and domain scripts. Invalid plans exit 1 with
+a diagnostic. Preview does not suppress shell startup or exercise checks inside individual domains,
+such as backup conflicts, package availability or authentication.
+
+Declining the real `--all` confirmation exits 0 without setup. Failed sudo authorization exits 1.
+Inspect targets and backups before retrying a failed step; bootstrap does not roll back earlier changes.
 
 ## Logging and command helpers
 
@@ -51,7 +57,6 @@ Sourced scripts may use these helpers from `scripts/helpers/include.sh`:
 - `print_action <message>`: print a step within a section
 - `fake_try <command>`: print a dry-run style command preview
 - `is_ci`: true when `CI` is set
-- `is_dry_run`: true when bootstrap is running in dry-run mode
 - `in_sandbox`: true when bootstrap is running with redirected user-scoped paths
 - `args_contain <flag>`: true when the normalized execution plan includes a flag
 - `safe_link <source> <target>`: links the source at the target, moving conflicting
@@ -68,8 +73,10 @@ trustworthy. Use `try_can_fail` only for optional or best-effort work.
 
 ## Sudo expectations
 
-- `bootstrap.sh` acquires sudo before running `--brew` and `--macos`
-- `scripts/macos.sh` may assume sudo has already been acquired
+- For `--brew`, `--macos` or `--zsh`, bootstrap checks authorization after confirmation and
+  before prerequisites or domain scripts. `--force` does not bypass this check.
+- `scripts/macos.sh` renews cached authorization non-interactively. Bootstrap stops and waits
+  for the renewal process when the domain finishes or bootstrap exits, including on INT, HUP or TERM.
 - Other domains must request sudo explicitly if they perform privileged work
 
 ## Script boundaries
