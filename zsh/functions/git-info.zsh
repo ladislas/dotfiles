@@ -99,7 +99,8 @@ function git-info {
 
   zstyle -s ':prezto:module:git:info:branch' format 'branch_format'
   if [[ -n "$branch" && -n "$branch_format" ]]; then
-    zformat -f branch_formatted "$branch_format" "b:$branch"
+    # Quote literal percent signs for the final zsh prompt expansion.
+    zformat -f branch_formatted "$branch_format" "b:${branch//\%/%%}"
   fi
 
   action="$(_git-info-action "$git_dir")"
