@@ -48,9 +48,13 @@ Choose one preset or one or more explicit domains. Don't mix presets with each o
 `--all` no longer applies or exports desktop state. Use `--rsync` on the main Mac or `--apps-config`
 on the receiving Mac, never both in one run. See the [desktop workflow](#desktop-state-workflow).
 
-`BOOTSTRAP_HOME` redirects selected paths, and `--dry-run` previews some commands. Neither prevents
-all changes. Check the [runtime limits](scripts/bootstrap-runtime.md#validation-limits) before testing
-or retrying.
+Use `zsh bootstrap.sh --dry-run --all --computer_name=example` to validate the selection and print
+the ordered domains. Preview exits before confirmation, temporary files, directory creation, Homebrew
+discovery, sudo or setup. It does not check whether individual commands will succeed.
+
+Bootstrap exits 0 after a valid preview or if you decline the `--all` prompt. Invalid selections and
+failed sudo authorization exit 1. `BOOTSTRAP_HOME` redirects selected paths; it does not isolate a
+real run. Check the [runtime limits](scripts/bootstrap-runtime.md#validation-limits) before retrying.
 
 ## Local Tooling
 
@@ -79,6 +83,7 @@ a pass on another image is fixture evidence, not verification on macOS 27 Apple 
 Available arguments are:
 
 - `--all --computer_name=xxx` - run every domain except `--apps-config` and `--rsync`
+- `--dry-run` - validate and print the ordered plan without running it
 - `--force` - skip only the `--all` confirmation, not validation
 - `--ci` - run `--hello --git --nvim --data --dev`. This preset does not set the `CI` environment
   variable, and setting `CI` does not select the preset.

@@ -12,20 +12,6 @@ function array_is_empty {
 	return 1
 }
 
-function dedupe_array {
-	local array_name="$1"
-	local -a unique_values=()
-	local value
-
-	for value in "${(@P)array_name}"; do
-		if ! array_contains "$value" "${unique_values[@]}"; then
-			unique_values+=("$value")
-		fi
-	done
-
-	eval "$array_name=(\"\${unique_values[@]}\")"
-}
-
 function array_contains {
 	local needle="$1"
 	shift
@@ -56,14 +42,6 @@ function fake_try {
 
 function is_ci {
 	if [[ -n $CI ]]; then
-		return 0
-	else
-		return 1
-	fi
-}
-
-function is_dry_run {
-	if [[ "$DRY_RUN" == true ]]; then
 		return 0
 	else
 		return 1
@@ -135,11 +113,9 @@ function safe_link {
 
 function ask_for_sudo {
 	echo "Please enter your password."
-	sudo -v
-	if [ ! $? -eq 0 ]; then
-		echo ""
-		echo "Goodbye, come again!..."
-		exit 0
+	if ! sudo -v; then
+		echo "💥 sudo authorization failed." >&2
+		exit 1
 	fi
 }
 

@@ -16,7 +16,8 @@ Intel Macs or Touch Bar hardware.
 
 ## Where changes belong
 
-- **Bootstrap:** `bootstrap.sh` parses and validates the plan before running `scripts/` domains.
+- **Bootstrap:** keep one ordered plan in `bootstrap.sh` for preview and execution. Exit
+  `--dry-run` after validation and display, before prompts, writes, discovery, sudo or domain scripts.
   Follow the [runtime contract](scripts/bootstrap-runtime.md) for paths, privileges and failures.
   `symlink/` supplies home files; `git/` and `zsh/` link under `~/.config`, data under `~/.local/share`.
 - **Shell:** `symlink/.zshenv` sets `ZDOTDIR`. Keep `zsh/.zshenv` safe for non-interactive shells.
@@ -45,5 +46,6 @@ Intel Macs or Touch Bar hardware.
 - **Desktop:** use synthetic files and stub app, Dock and system commands. Reserve live operations
   for the intended Mac with explicit approval and an independent backup.
 
-`BOOTSTRAP_HOME` redirects paths, not all side effects. `--dry-run` is not isolation. Inspect state
-before retrying: a rerun is not rollback. See the [audit](https://github.com/ladislas/dotfiles/issues/76).
+`--dry-run` does not suppress shell startup or test commands. `BOOTSTRAP_HOME` redirects paths,
+not all side effects. Inspect state before retrying: a rerun is not rollback. See the
+[audit](https://github.com/ladislas/dotfiles/issues/76).

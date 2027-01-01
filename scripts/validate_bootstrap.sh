@@ -57,6 +57,7 @@ for parent in .config .local .local/share .local/state/gh .gnupg .config/worktru
     [[ -d $home/.config/git && ! -L $home/.config/git ]] || fail 'moved original through backup link'
   else
     reject 'Unsafe redirected path' --git --data --dev
+    reject 'Unsafe redirected path' --dry-run --git --data --dev
   fi
   diff -rq "$work/expected" "$work/outside" || fail "external write through $parent"
 done
@@ -119,12 +120,11 @@ grep -q 'The following commands have failed' "$work/dock-failure.log" || fail 'm
 grep -q 'apply_dock_manifest' "$work/dock-failure.log" || fail 'missing apply_dock_manifest failure entry'
 ! grep -q 'command not found: print_error' "$work/dock-failure.log" || fail 'unexpected print_error shell failure present'
 
-echo 'Dry-run creates no links'
+echo 'Dry-run leaves the redirected home absent'
 home="$work/dry"
 redirect="$home"
-bootstrap --dry-run --git --data --dev || { diagnostics; fail 'dry run'; }
-for target in .config/git .local/share/pandoc .editorconfig .config/worktrunk/config.toml; do
-  [[ ! -L $home/$target ]] || fail "created $target during dry run"
-done
+bootstrap --dry-run --ci || { diagnostics; fail 'dry run'; }
+[[ ! -e $home && ! -L $home ]] || fail 'created redirected home during dry run'
+diff -rq "$work/expected" "$work/outside" || fail 'outside write during dry run'
 diff -rq "$work/original" "$work/caller" || fail 'external gh or startup write'
 echo 'Bootstrap validation passed.'
