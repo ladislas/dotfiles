@@ -44,18 +44,18 @@ setopt prompt_subst
 # Set editor-info parameters.
 # zstyle ':prezto:module:editor:info:completing' format '${red}...%f%b';
 
-# Set git-info parameters.
-zstyle ':prezto:module:git:info:branch' format '${turquoise}%b%f';
-zstyle ':prezto:module:git:info:added' format '${green}●%f';
-zstyle ':prezto:module:git:info:modified' format '${yellow}●%f';
-zstyle ':prezto:module:git:info:deleted' format '${red}●%f';
-zstyle ':prezto:module:git:info:renamed' format '${orange}●%f';
-zstyle ':prezto:module:git:info:untracked' format '${white}●%f';
-zstyle ':prezto:module:git:info:stashed' format '${violet}●%f';
-zstyle ':prezto:module:git:info:action' format '${orange}%s%f';
+# Expand trusted colors here, before inserting Git data. Never re-expand the result.
+zstyle ':prezto:module:git:info:branch' format "${turquoise}%b%f";
+zstyle ':prezto:module:git:info:added' format "${green}●%f";
+zstyle ':prezto:module:git:info:modified' format "${yellow}●%f";
+zstyle ':prezto:module:git:info:deleted' format "${red}●%f";
+zstyle ':prezto:module:git:info:renamed' format "${orange}●%f";
+zstyle ':prezto:module:git:info:untracked' format "${white}●%f";
+zstyle ':prezto:module:git:info:stashed' format "${violet}●%f";
+zstyle ':prezto:module:git:info:action' format "${orange}%s%f";
 zstyle ':prezto:module:git:info:keys' format 'prompt' '(%b%s%a%m%d%r%u%S)'
 
 # Define prompts.
-PROMPT=$'\n${turquoise}#%f ${orange}%n%f @ ${yellow}%m%f in ${green}%~%f ${(e)git_info[prompt]}\n%(?.${green}→.${red}→)%f ';
+PROMPT=$'\n${turquoise}#%f ${orange}%n%f @ ${yellow}%m%f in ${green}%~%f ${git_info[prompt]}\n%(?.${green}→.${red}→)%f ';
 RPROMPT='%(?..${red}(%?%)%f)';
 SPROMPT='zsh: correct ${red}%R%f to ${green}%r%f [nyae]? ';
