@@ -1,6 +1,10 @@
 worktree-path = "~/dev/worktrees/{{ owner }}/{{ repo }}/{{ branch | sanitize }}"
 skip-commit-generation-prompt = true
-pre-merge = 'if [ "${WT_MMNOFF_PUSH:-}" = 1 ]; then git push --force-with-lease {{ remote }} HEAD:refs/heads/{{ branch }}; fi'
+pre-merge = '''
+if [ -n "${WT_MMNOFF_BRANCH:-}" ]; then
+    sh "${XDG_CONFIG_HOME:-$HOME/.config}/git/shortcuts.sh" wt-push
+fi
+'''
 
 [merge]
 squash = false     # DO NOT squash commits into one
@@ -16,7 +20,7 @@ mmnoff = '''
 echo "This is the primary checkout, not a linked worktree. Use git mmnoff instead." >&2
 exit 1
 {% else %}
-WT_MMNOFF_PUSH=1 wt merge main {{ args }} && cd "{{ primary_worktree_path }}" && MESSAGE="$(git show -s --format=%s)" && git commit --amend -m "🔀️ $MESSAGE" --no-verify && git gl -n 20
+sh "${XDG_CONFIG_HOME:-$HOME/.config}/git/shortcuts.sh" wt-merge {{ remote }} {{ args }}
 {% endif %}
 '''
 
