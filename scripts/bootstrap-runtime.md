@@ -13,12 +13,20 @@ Bootstrap exports or initializes the following values before domain scripts run:
 - `XDG_DATA_HOME`: data root for user-scoped files
 - `BREW_PREFIX`: Homebrew prefix when Homebrew is installed or detected
 - `COMPUTER_NAME`: machine name provided through `--computer_name=<value>`
-- `DRY_RUN`: `true` when bootstrap is running without mutating the machine
-- `BOOTSTRAP_HOME`: redirected home target used for sandbox validation when set
+- `DRY_RUN`: `true` when `--dry-run` was requested
+- `BOOTSTRAP_HOME`: optional target home for user-scoped paths
 - `ARG_ARRAY`: normalized list of selected setup domain flags
 
-In sandbox mode (`BOOTSTRAP_HOME` set), bootstrap rewrites `HOME`,
-`XDG_CONFIG_HOME`, and `XDG_DATA_HOME` to point inside the redirected target.
+## Validation limits
+
+`BOOTSTRAP_HOME` redirects `HOME`, `XDG_CONFIG_HOME` and `XDG_DATA_HOME`. Bootstrap rejects
+`--zsh`, `--brew`, `--apps-install`, `--apps-config`, `--macos` and `--rsync` in this mode.
+It can still run prerequisite setup or external commands. For example, `--dev` imports aliases
+with `gh alias import --clobber`. Inherited tool settings can point outside the target.
+
+`--dry-run` only previews commands that honor it. Test in a disposable checkout and home with
+isolated tool configuration and stubs for external side effects. Inspect targets and backups
+before retrying a failed step; bootstrap does not roll back earlier changes.
 
 ## Logging and command helpers
 
@@ -31,9 +39,8 @@ Sourced scripts may use these helpers from `scripts/helpers/include.sh`:
 - `is_dry_run`: true when bootstrap is running in dry-run mode
 - `in_sandbox`: true when bootstrap is running with redirected user-scoped paths
 - `args_contain <flag>`: true when the normalized execution plan includes a flag
-- `safe_link <source> <target>`: convergent symlink helper; conflicting real
-  targets are moved into a sibling `.bootstrap-backup/` directory before
-  linking
+- `safe_link <source> <target>`: links the source at the target, moving conflicting
+  non-symlinks into a sibling `.bootstrap-backup/` directory first
 
 Command execution goes through these helpers from `bootstrap.sh`:
 
@@ -49,8 +56,6 @@ trustworthy. Use `try_can_fail` only for optional or best-effort work.
 - `bootstrap.sh` acquires sudo before running `--brew` and `--macos`
 - `scripts/macos.sh` may assume sudo has already been acquired
 - Other domains must request sudo explicitly if they perform privileged work
-- Sandbox mode rejects domains that require privileged or system-scoped mutation
-  instead of trying to simulate them
 
 ## Script boundaries
 

@@ -43,12 +43,10 @@ Then run the bootstrap process:
 zsh bootstrap.sh [arguments]
 ```
 
-To validate user-scoped bootstrap behavior safely against a temporary home target:
-
-```console
-BOOTSTRAP_HOME=/tmp/dotfiles-bootstrap-test zsh bootstrap.sh --git --data --dev
-# conflicting real targets are preserved in sibling .bootstrap-backup/ directories
-```
+Choose individual domains. `--all` includes both desktop apply and export; don't use it for recovery.
+`BOOTSTRAP_HOME` redirects selected paths, and `--dry-run` previews some commands. Neither prevents
+all changes. Check the [runtime limits](scripts/bootstrap-runtime.md#validation-limits) before testing
+or retrying.
 
 ## Local Tooling
 
@@ -59,7 +57,6 @@ mise trust
 mise install
 mise run hooks
 mise run lint
-mise run bootstrap:validate
 ```
 
 - `mise trust` marks the repo-local mise configuration as trusted on your machine
@@ -67,9 +64,8 @@ mise run bootstrap:validate
 - `mise run hooks` installs git hooks through `hk`
 - `mise run lint` runs the Markdown and YAML checks used locally and in CI
 - `mise run lint:fix` applies autofixable Markdown changes
-- `mise run bootstrap:validate` exercises bootstrap in a redirected-home sandbox without touching your real home directory
-
-OpenSpec artifacts live under `openspec/`, and opencode project-local overlays live under `.opencode/`.
+- `mise run bootstrap:validate` checks selected bootstrap behavior in a disposable test environment
+  you provide (see [validation limits](scripts/bootstrap-runtime.md#validation-limits))
 
 Available arguments are:
 
@@ -141,7 +137,8 @@ Keep the Dock on the main display to show the app switcher there. This is a manu
 
 ## Desktop State Workflow
 
-The desktop setup now has an explicit source-of-truth workflow:
+Back up local state independently before syncing. Export and apply can replace or delete files,
+and the next sync can overwrite the previous backup. Run only the direction for this Mac:
 
 1. Make desktop preference and Dock changes on the main machine.
 2. Run `zsh bootstrap.sh --rsync` on the main machine to export the managed desktop roots back into the repo.

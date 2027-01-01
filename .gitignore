@@ -46,8 +46,6 @@ zsh/.zsh_sessions**
 # Rsync backup directory
 _backup
 
-### OpenCode
-.opencode/node_modules/
-
-### Pi
+### Local agent files
+/.opencode/
 /.pi/
