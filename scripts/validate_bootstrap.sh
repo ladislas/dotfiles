@@ -7,6 +7,10 @@ redirect="$home"
 mkdir -p "$home"
 env -i HOME="$home" TMPDIR="$work/tmp" PATH=/usr/bin:/bin /bin/bash "$root/scripts/test_bootstrap_selection.sh"
 
+echo 'Link conflicts and recovery'
+mkdir "$work/links"
+clean HOME="$work/links" BOOTSTRAP_HOME="$work/links" /bin/zsh -f "$root/scripts/test_safe_link.zsh" "$root"
+
 echo 'Malformed Git input is a negative control only'
 printf 'preexisting git config\n' >"$work/malformed"
 if clean /usr/bin/git config --file "$work/malformed" --list >"$work/output" 2>&1; then

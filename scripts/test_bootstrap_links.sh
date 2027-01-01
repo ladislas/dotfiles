@@ -16,7 +16,7 @@ fail() {
 }
 
 # Expose only fixture commands. A real brew prefix would prepend host tools.
-for cmd in basename cat chmod date dirname ln mkdir mktemp mv readlink rm; do
+for cmd in basename cat chmod date dirname ln mkdir mktemp mv readlink rm rmdir stat; do
   ln -s "$(type -P "$cmd")" "$work/bin/$cmd"
 done
 ln -s "$gh_bin" "$work/bin/gh"
@@ -59,7 +59,7 @@ fixture() {
     return
   fi
   [[ -L $target && $target -ef $source ]] || fail "wrong link: $1 ($phase)"
-  local backups=("${target%/*}/.bootstrap-backup/${target##*/}."*)
+  local backups=("${target%/*}/.bootstrap-backup/${target##*/}."*/original)
   [[ ${#backups[@]} == 1 && ! -L ${backups[0]} && -f ${backups[0]}$suffix ]] || fail "expected one backup: $1 ($phase)"
   printf '%s\n' "$bytes" | cmp -s - "${backups[0]}$suffix" || fail "backup bytes changed: $1 ($phase)"
 }
