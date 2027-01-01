@@ -68,8 +68,13 @@ mise run lint
 - `mise run hooks` installs git hooks through `hk`
 - `mise run lint` runs the Markdown and YAML checks used locally and in CI
 - `mise run lint:fix` applies autofixable Markdown changes
-- `mise run bootstrap:validate` checks selected bootstrap behavior in a disposable test environment
-  you provide (see [validation limits](scripts/bootstrap-runtime.md#validation-limits))
+- `mise run bootstrap:validate` runs the same offline Bash validator as CI. Use a disposable checkout
+  and home with isolated tool settings and `gh` installed. See [validation limits](scripts/bootstrap-runtime.md#validation-limits).
+
+CI separately checks links and original backup bytes twice in a GitHub-hosted runner's real home,
+with and without `gls` on the fixture PATH. **Never run that job on your Mac.** It tests the zsh
+links, not package installation or login-shell changes. Check the logged `sw_vers` and `uname -m`:
+a pass on another image is fixture evidence, not verification on macOS 27 Apple Silicon.
 
 Available arguments are:
 

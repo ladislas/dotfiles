@@ -82,6 +82,27 @@ function in_sandbox {
 	return 1
 }
 
+# A redirected home is a fixture tree. Reject even dangling symlinks in
+# writable parents; only the final links managed by safe_link may point out.
+function check_redirected_paths {
+	local candidate
+	for candidate in "$@"; do
+		while true; do
+			if [[ -L "$candidate" || ( "$candidate" != "$HOME" && "$candidate" != "$HOME"/* ) ]]; then
+				print -u2 -- "Unsafe redirected path: $candidate"
+				return 1
+			fi
+			[[ "$candidate" == "$HOME" ]] && break
+			candidate="${candidate:h}"
+		done
+	done
+}
+
+function link_zsh_config {
+	try safe_link "$DOTFILES_DIR/symlink/.zshenv" "$HOME/.zshenv"
+	try safe_link "$DOTFILES_DIR/zsh" "${XDG_CONFIG_HOME:-$HOME/.config}/zsh"
+}
+
 function safe_link {
 	local source_path="$1"
 	local target_path="$2"
@@ -102,6 +123,9 @@ function safe_link {
 		backup_root="$target_parent/.bootstrap-backup"
 		backup_stamp="$(date +%Y%m%d%H%M%S)"
 		backup_path="$backup_root/$(basename -- "$target_path").$backup_stamp"
+		if in_sandbox; then
+			check_redirected_paths "$backup_path" || return 1
+		fi
 		mkdir -p "$backup_root" || return 1
 		mv "$target_path" "$backup_path" || return 1
 	fi

@@ -19,10 +19,25 @@ Bootstrap exports or initializes the following values before domain scripts run:
 
 ## Validation limits
 
-`BOOTSTRAP_HOME` redirects `HOME`, `XDG_CONFIG_HOME` and `XDG_DATA_HOME`. Bootstrap rejects
+`BOOTSTRAP_HOME` redirects `HOME`, XDG config, data, cache and state roots, and `GH_CONFIG_DIR`.
+Use a fresh private directory. Bootstrap rejects symlinks in redirected write parents (including
+backup directories), but the links it creates intentionally point into the checkout. It rejects
 `--zsh`, `--brew`, `--apps-install`, `--apps-config`, `--macos` and `--rsync` in this mode.
-It can still run prerequisite setup or external commands. For example, `--dev` imports aliases
-with `gh alias import --clobber`. Inherited tool settings can point outside the target.
+
+Redirection happens **after** shell startup. It does not isolate the checkout, temporary files,
+credentials, PATH, other tool settings or network access. For example, `--nvim` can still clone
+from GitHub. Do not rely on path checks against concurrent changes to the tree.
+
+Local and CI validation use `mise run bootstrap:validate`. The Bash task clears the inherited
+environment except PATH for locating `gh`, and denies network access with macOS `sandbox-exec`.
+The tests launch `/bin/zsh -f` with disposable home, startup and tool paths, only fixture commands,
+a clone stub and the real offline gh alias commands. The separate runner-home job never sets
+`BOOTSTRAP_HOME` to a test directory. Both check link targets and exact backup bytes after each
+pass. Failures report the phase and check or command status in CI logs, not raw tool output.
+
+`--dev` adds missing gh aliases and preserves existing definitions, even with `--force`.
+To explicitly replace matching aliases, review the file and run
+`gh alias import config/gh/aliases.yml --clobber` yourself from the checkout.
 
 `--dry-run` only previews commands that honor it. Test in a disposable checkout and home with
 isolated tool configuration and stubs for external side effects. Inspect targets and backups
