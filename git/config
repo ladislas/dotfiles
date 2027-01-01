@@ -73,6 +73,10 @@
 	mmnoff = "!f() { true \
 					&& PR_BRANCH=$(git branch --show-current) \
 					&& DEFAULT_BRANCH=$(gh repo view --json defaultBranchRef --jq .defaultBranchRef.name) \
+					&& if [ \"$PR_BRANCH\" = \"$DEFAULT_BRANCH\" ]; then \
+						echo \"Cannot merge the default branch ($DEFAULT_BRANCH) into itself. Switch to a feature branch first.\" >&2; \
+						return 1; \
+					fi \
 					&& echo $PR_BRANCH | pbcopy \
 					&& git checkout $DEFAULT_BRANCH \
 					&& git pull \
