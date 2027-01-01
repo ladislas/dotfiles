@@ -182,11 +182,23 @@ function confirm_preset {
 
 function configure_runtime_paths {
 	if in_sandbox; then
-		export HOME="$BOOTSTRAP_HOME"
+		export HOME="${BOOTSTRAP_HOME:a}"
 		export XDG_CONFIG_HOME="$HOME/.config"
 		export XDG_DATA_HOME="$HOME/.local/share"
+		export XDG_STATE_HOME="$HOME/.local/state"
+		export XDG_CACHE_HOME="$HOME/.cache"
+		export GH_CONFIG_DIR="$XDG_CONFIG_HOME/gh"
 
-		mkdir -p "$HOME" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME"
+		# Check before mkdir, chmod or an external tool can follow a parent.
+		check_redirected_paths "$HOME" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" || exit 1
+		if args_contain --git; then
+			check_redirected_paths "$HOME/.gnupg" || exit 1
+		fi
+		if args_contain --dev; then
+			check_redirected_paths "$HOME/dev" "$XDG_CONFIG_HOME/worktrunk" \
+				"$GH_CONFIG_DIR"/{config,hosts}.yml "$XDG_STATE_HOME/gh/device-id" "$XDG_CACHE_HOME/gh" || exit 1
+		fi
+		mkdir -p "$HOME" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" || exit 1
 
 		echo ""
 		echo "🧪 Running bootstrap with redirected home: $HOME"
@@ -361,8 +373,7 @@ function run_bootstrap {
 		fi
 
 		print_action 'Symlink config files'
-		try safe_link "$DOTFILES_DIR/symlink/.zshenv" "$HOME/.zshenv"
-		try safe_link "$DOTFILES_DIR/zsh" "${XDG_CONFIG_HOME:-$HOME/.config}/zsh"
+		link_zsh_config
 	fi
 
 	if args_contain '--git'; then
