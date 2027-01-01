@@ -36,6 +36,8 @@ assert_symlink_target() {
 
 trap cleanup EXIT
 
+bash "$ROOT_DIR/scripts/test_bootstrap_selection.sh"
+
 mkdir -p "$SANDBOX_HOME/.config/git" "$SANDBOX_HOME/.config/worktrunk" "$SANDBOX_HOME/.local/share/pandoc" "$SANDBOX_HOME/.gnupg"
 printf 'preexisting git config\n' >"$SANDBOX_HOME/.config/git/config"
 printf 'preexisting worktrunk config\n' >"$SANDBOX_HOME/.config/worktrunk/config.toml"

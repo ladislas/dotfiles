@@ -44,7 +44,10 @@ Then run the bootstrap process:
 zsh bootstrap.sh [arguments]
 ```
 
-Choose individual domains. `--all` includes both desktop apply and export; don't use it for recovery.
+Choose one preset or one or more explicit domains. Don't mix presets with each other or with domains.
+`--all` no longer applies or exports desktop state. Use `--rsync` on the main Mac or `--apps-config`
+on the receiving Mac, never both in one run. See the [desktop workflow](#desktop-state-workflow).
+
 `BOOTSTRAP_HOME` redirects selected paths, and `--dry-run` previews some commands. Neither prevents
 all changes. Check the [runtime limits](scripts/bootstrap-runtime.md#validation-limits) before testing
 or retrying.
@@ -70,15 +73,17 @@ mise run lint
 
 Available arguments are:
 
-- `--all` - run all scripts
-- `--force` - used with `--all` skip the "Are you sure you want to continue" question
-- `--ci` - for CI
+- `--all --computer_name=xxx` - run every domain except `--apps-config` and `--rsync`
+- `--force` - skip only the `--all` confirmation, not validation
+- `--ci` - run `--hello --git --nvim --data --dev`. This preset does not set the `CI` environment
+  variable, and setting `CI` does not select the preset.
 - `--verbose` or `-v` - print `stderr` message of failed commands
 - `-vv` - print `stdout` & `stderr` messages
 
-The rest is detailed here:
+Selected domains run once in this fixed order, regardless of argument order or repeated flags:
 
-`--hello` `--zsh` `--git` `--nvim` `--data` `--macos --computer_name=xxx` `--brew` `--apps-install` `--apps-config` `--dev`
+`--hello` → `--brew` → `--apps-install` → `--apps-config` → `--zsh` → `--git` → `--nvim` →
+`--data` → `--dev` → `--macos --computer_name=xxx` → `--rsync`
 
 > <https://github.com/ladislas/dotfiles/blob/main/bootstrap.sh>
 
