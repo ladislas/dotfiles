@@ -1,5 +1,8 @@
 # Working on these macOS dotfiles
 
+Target macOS 27 on Apple Silicon only. Do not add compatibility work for older macOS releases,
+Intel Macs or Touch Bar hardware.
+
 ## Plan and review
 
 - For substantial changes, start with the GitHub issue, its decisions and acceptance criteria.
@@ -18,7 +21,9 @@
   `symlink/` supplies home files; `git/` and `zsh/` link under `~/.config`, data under `~/.local/share`.
 - **Shell:** `symlink/.zshenv` sets `ZDOTDIR`. Keep `zsh/.zshenv` safe for non-interactive shells.
   Order interactive modules in `zsh/.zshrc`, with highlighting last. Keep prompt Git checks cheap.
-  Put machine-specific settings in `${XDG_CONFIG_HOME:-$HOME/.config}/zsh/local.zsh` or set `ZSH_LOCAL_RC`.
+  Until [#84](https://github.com/ladislas/dotfiles/issues/84) is fixed, set `ZSH_LOCAL_RC` before
+  starting zsh to point to a file outside the checkout. The default `~/.config/zsh/local.zsh`
+  follows the config symlink into the checkout, where Git can stage it.
 - **Git:** follow the [shortcut safeguards](git/shortcuts.md). Keep aliases branch-neutral and avoid
   duplicating `gh` commands or depending on unmanaged tools.
 - **Desktop:** follow the [desktop workflow](README.md#desktop-state-workflow). Export `Library/**`

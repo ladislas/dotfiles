@@ -2,7 +2,8 @@
 
 ## About
 
-This repository contains all my configs and simple scripts to setup a new Mac.
+These dotfiles and setup scripts target **macOS 27 on Apple Silicon only**.
+Older macOS releases, Intel Macs and Touch Bar hardware are outside the supported scope.
 
 I try to keep `$HOME` as clean as possible by using [XDG Base Directory Specification](https://standards.freedesktop.org/basedir-spec/basedir-spec-latest.html).
 
