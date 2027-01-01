@@ -31,6 +31,7 @@ class Desktop(unittest.TestCase):
         self.state = self.original.copy()
         self.calls = []
         self.failure = ""
+        self.raw_sections = set()
         for mock in (patch.dict(os.environ, HOME=str(self.home), CI="1"),
                      patch.object(subprocess, "run", self.command),
                      patch.object(dock, "OPTIONAL_APPS", {"~/Absent.app"}),
@@ -58,14 +59,23 @@ class Desktop(unittest.TestCase):
                 self.state = plistlib.loads(kwargs["input"])
         elif cmd == "dockutil":
             if "--remove" in rest:
+                self.state["persistent-apps"] = []
                 self.state["persistent-others"] = []
             elif self.failure == "interrupt":
                 raise KeyboardInterrupt
             elif self.failure in ("add", "restore") and len(self.state["persistent-others"]) == 1:
                 raise subprocess.CalledProcessError(1, args)
             elif self.failure != "silent":
-                self.assertEqual(rest[-6:], ["--display", "stack", "--view", "grid", "--sort", "name"])
-                self.seed_dock()
+                path = Path(rest[rest.index("--add") + 1])
+                section = rest[rest.index("--section") + 1]
+                if section == "others":
+                    self.assertEqual(rest[-6:], ["--display", "stack", "--view", "grid", "--sort", "name"])
+                items = self.state["persistent-" + section]
+                tile = self.tile(path, section)
+                label = tile["tile-data"]["file-label"]
+                if any(t["tile-data"]["file-label"] == label for t in items):
+                    raise subprocess.CalledProcessError(1, args)
+                items.append(tile)
         elif cmd == "osascript":
             if self.failure == "denied":
                 raise subprocess.CalledProcessError(1, args)
@@ -73,6 +83,66 @@ class Desktop(unittest.TestCase):
         elif cmd not in ("killall", "mdfind"):
             self.fail("unexpected command")
         return subprocess.CompletedProcess(args, 0, stdout=output)
+
+    def tile(self, path, section):
+        raw = section in self.raw_sections
+        data = {"file-label": path.stem if path.suffix == ".app" else path.name,
+                "file-data": {"_CFURLString": str(path) if raw else path.as_uri(),
+                              "_CFURLStringType": 0 if raw else 15}}
+        if section == "others":
+            data.update(arrangement=1, displayas=0, showas=2)
+        return {"tile-type": "directory-tile" if section == "others" else "file-tile",
+                "tile-data": data}
+
+    def test_path_formats(self):
+        app = self.home / "My %20 App.app"
+        folder = self.home / "Space %25 and 100%"
+        app.mkdir()
+        folder.mkdir()
+        expected = (dock.HEADER + "\napps\tapp\talways\t~/My %20 App.app\n"
+                    "others\tfolder\talways\t~/Space %25 and 100%\t1\t0\t2\n")
+        for self.raw_sections in (set(), {"apps"}, {"others"}, {"apps", "others"}):
+            self.state["persistent-apps"] = [self.tile(app, "apps")]
+            self.state["persistent-others"] = [self.tile(folder, "others")]
+            with self.subTest(raw=self.raw_sections, direction="export"):
+                self.run_sync("export")
+                self.assertEqual(self.tsv.read_text(), expected)
+            with self.subTest(raw=self.raw_sections, direction="apply"):
+                self.tsv.write_text(expected)
+                self.run_sync()
+                self.assertEqual(dock.manifest(plistlib.dumps(self.state)), expected)
+
+    def test_local_file_urls(self):
+        for prefix in ("file:", "file://", "file://localhost"):
+            self.assertEqual(dock.tile_path(prefix + "/My%20%2520.app"), "/My %20.app")
+
+    def test_unsafe_tile_paths(self):
+        self.seed_dock()
+        data = self.state["persistent-others"][0]["tile-data"]["file-data"]
+        for value in ("relative", "//server/path", "/bad\tfield", "/bad\nrow", "/a/../b",
+                      "https://example.org/a", "file://remote/a", "file:////remote/a",
+                      "file:///bad%", "file:///bad%xx", "file:///%FF", "file:///%00",
+                      "file:///bad path", "file:///a%2fb", "file:///a/%2E%2E/b",
+                      "file:///bad%0Arow", "file:///a?b", "file:///a#b"):
+            data["_CFURLString"] = value
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                dock.manifest(plistlib.dumps(self.state))
+
+    def test_invalid_plans_stop_before_setup(self):
+        for name in ("Example.app", "Other/Example.app", "Other/Folder"):
+            (self.home / name).mkdir(parents=True)
+        app = "apps\tapp\talways\t~/Example.app\n"
+        folder = "others\tfolder\talways\t~/Folder\t\t0\t2\n"
+        for rows in (app + app, folder + app, app + app.replace("~/", "~/Other/"),
+                     folder + folder.replace("~/", "~/Other/")):
+            self.tsv.write_text(dock.HEADER + "\n" + rows)
+            self.calls.clear()
+            before = {p: p.read_bytes() for p in self.local.rglob("*") if p.is_file()}
+            with self.subTest(rows=rows):
+                with self.assertRaises(ValueError):
+                    self.run_sync()
+                self.assertFalse(any(c[:2] != ["defaults", "export"] for c in self.calls))
+                self.assertEqual({p: p.read_bytes() for p in self.local.rglob("*") if p.is_file()}, before)
 
     def seed_dock(self):
         self.state["persistent-others"] = [{
@@ -210,7 +280,8 @@ class Desktop(unittest.TestCase):
 
     def test_created_and_optional(self):
         (self.local / "Services/item").unlink()
-        self.tsv.write_text(self.manifest + "apps\tapp\tif-installed\t~/Absent.app\n")
+        self.tsv.write_text(dock.HEADER + "\napps\tapp\tif-installed\t~/Absent.app\n"
+                            "others\tfolder\talways\t~/Folder\t\t0\t2\n")
         run = self.run_sync()
         self.assertEqual((self.local / "Services/item").read_bytes(), b"new")
         self.assertIn('"Services/item": "create"', (run / "plan.json").read_text())

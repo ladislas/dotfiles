@@ -153,8 +153,9 @@ Keep the Dock on the main display to show the app switcher there. This is a manu
 
 ## Desktop State Workflow
 
-Back up local state independently before syncing. Export and apply can replace or delete files,
-and the next sync can overwrite the previous backup. Run only the direction for this Mac:
+Back up local state independently before syncing. Both directions can replace managed files
+but keep destination-only Library files and save a separate recovery copy for each run.
+Run only the direction for this Mac:
 
 1. Make desktop preference and Dock changes on the main machine.
 2. Run `zsh bootstrap.sh --rsync` on the main machine to export the managed desktop roots back into the repo.
@@ -180,7 +181,8 @@ dialogs before continuing. Do not reopen apps, edit files or run another sync co
 Apply requires every inventoried source. Export requires symbolic hotkeys; missing local
 app, dictionary or directory roots warn and skip. Empty, unreadable, linked or wrong-type
 sources fail. A directory must have nonempty managed content. The Dock needs at least one
-usable entry and every required target. Export still captures whole preferences: review
+usable entry and every required target. List apps before folders; paths must be unique,
+as must labels within each section. Export still captures whole preferences: review
 changes privately before staging.
 
 **No automatic Library pruning.** Both directions create or replace managed regular files

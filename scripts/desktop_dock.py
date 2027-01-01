@@ -1,6 +1,8 @@
 """The TSV is canonical. A full Dock domain is only a private recovery copy."""
 import plistlib
+import re
 import subprocess
+import unicodedata
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -34,6 +36,21 @@ def snapshot():
     return data
 
 
+def tile_path(value):
+    # dockutil writes POSIX paths (type 0). Only a URL has percent escapes.
+    if not isinstance(value, str):
+        raise DesktopError("Invalid Dock path")
+    if not value.startswith("/"):
+        match = re.fullmatch(r"file:(?://(?:localhost)?)?(/[^?#\s]*)", value, re.IGNORECASE)
+        if not match or re.search(r"%(?![0-9a-fA-F]{2})|%2[fF]", value):
+            raise DesktopError("Invalid Dock URL")
+        value = unquote(match[1], errors="strict")
+    if (value.startswith("//") or re.search(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]", value)
+            or ".." in Path(value).parts):
+        raise DesktopError("Unsafe Dock path")
+    return value.rstrip("/") or "/"
+
+
 def manifest(data):
     domain = plistlib.loads(data)
     lines = [HEADER]
@@ -42,12 +59,7 @@ def manifest(data):
             if item.get("tile-type") != tile:
                 continue
             fields = item["tile-data"]
-            url = fields["file-data"]["_CFURLString"]
-            if not url.startswith("file:///"):
-                raise DesktopError("Invalid Dock URL")
-            path = unquote(url[7:], errors="strict").rstrip("/") or "/"
-            if any(c in path for c in "\t\r\n"):
-                raise DesktopError("Unsafe Dock path")
+            path = tile_path(fields["file-data"].get("_CFURLString"))
             if path.startswith(str(Path.home()) + "/"):
                 path = "~" + path[len(str(Path.home())):]
             if section == "apps":
@@ -65,19 +77,35 @@ def parse(text):
     if header != HEADER:
         raise DesktopError("Invalid Dock header")
     plan = []
+    paths = set()
+    labels = set()
+    seen_folder = False
     for row in rows:
         section, kind, condition, name, *options = row.split("\t")
         if not name.startswith(("/", "~/")) or "\0" in name:
             raise DesktopError("Invalid Dock path")
         path = Path(name).expanduser()
+        if path.anchor == "//" or ".." in path.parts:
+            raise DesktopError("Unsafe Dock path")
+        # Dock snapshots always list apps first. dockutil derives a label from
+        # the basename and refuses another such label in the same section.
+        label = path.stem if path.suffix == ".app" else path.name
+        key = (section, unicodedata.normalize("NFC", label))
+        if path in paths or key in labels:
+            raise DesktopError("Duplicate Dock entry or label")
+        paths.add(path)
+        labels.add(key)
         flags = []
         if (section, kind) == ("apps", "app") and not options and name.endswith(".app"):
+            if seen_folder:
+                raise DesktopError("Dock apps must precede folders")
             if condition == "if-installed" and name in OPTIONAL_APPS:
                 if not path.exists():
                     continue
             elif condition != "always":
                 raise DesktopError("Invalid Dock app condition")
         elif (section, kind, condition) == ("others", "folder", "always"):
+            seen_folder = True
             sort, display, view = options
             if sort not in SORT or display not in DISPLAY or view not in VIEW:
                 raise DesktopError("Invalid Dock folder options")
