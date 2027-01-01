@@ -11,6 +11,13 @@ verify = true      # Run project hooks (--no-hooks to skip)
 ff = false         # DO NOT fast-forward merge, create merge commit
 
 [aliases]
-mmnoff = 'WT_MMNOFF_PUSH=1 wt merge main {{ args }} && cd "{{ primary_worktree_path }}" && MESSAGE="$(git show -s --format=%s)" && git commit --amend -m "🔀️ $MESSAGE" --no-verify && git gl -n 20'
+mmnoff = '''
+{% if worktree_path == primary_worktree_path %}
+echo "This is the primary checkout, not a linked worktree. Use git mmnoff instead." >&2
+exit 1
+{% else %}
+WT_MMNOFF_PUSH=1 wt merge main {{ args }} && cd "{{ primary_worktree_path }}" && MESSAGE="$(git show -s --format=%s)" && git commit --amend -m "🔀️ $MESSAGE" --no-verify && git gl -n 20
+{% endif %}
+'''
 
 [projects]
