@@ -20,7 +20,10 @@ done
 printf '%s\n' 'echo "$HOME/temp"' >>bin/mktemp
 cat >>bin/sudo <<'STUBS'
 if [ "$DENY" = yes ]; then exit 1; fi
-if [ "$*" = '-n true' ] && [ -f started ]; then echo "$PPID" >worker; fi
+if [ "$*" = '-n true' ] && [ -f started ]; then
+  echo "$PPID $$" >renewal
+  exec /bin/sleep 2
+fi
 STUBS
 cat >scripts/helpers/try.sh <<'STUBS'
 echo "try $*" >> calls
@@ -119,7 +122,7 @@ ci=true accept '--git' git --git --git
 accept '--brew --apps-config --dev' 'brew apps_config dev' --dev --apps-config --brew --apps-config
 accept '--git --macos --rsync' 'git macos rsync_config' --rsync --macos --computer_name=test --git --rsync
 # Exercise the real renewal loop, but stub every macOS action. Record the
-# renewing shell, not the initial sudo probe by bootstrap itself.
+# worker and its in-flight child, not bootstrap's initial sudo probe.
 cp "$root/scripts/macos.sh" scripts/macos.sh
 cat >scripts/helpers/try.sh <<'STUBS'
 if [[ $1 == osascript ]]; then
@@ -127,10 +130,10 @@ if [[ $1 == osascript ]]; then
 elif [[ $1 == open && ! -f checked ]]; then
   : >checked
   for i in {1..100}; do
-    [[ -s worker ]] && break
+    [[ -s renewal ]] && break
     /bin/sleep 0.01
   done
-  [[ -s worker ]] || exit 2
+  [[ -s renewal ]] || exit 2
   case $OUTCOME in
     failure) exit 1 ;;
     INT|TERM|HUP) kill -s "$OUTCOME" "$$" ;;
@@ -138,17 +141,19 @@ elif [[ $1 == open && ! -f checked ]]; then
 fi
 STUBS
 run --dry-run --macos --computer_name=test
-[[ $result == 0 && ! -s calls && ! -e started && ! -e worker ]] || fail 'preview started macOS setup'
+[[ $result == 0 && ! -s calls && ! -e started && ! -e renewal ]] || fail 'preview started macOS setup'
 
 for outcome in success failure INT TERM HUP; do
-  rm -f started checked worker
+  rm -f started checked renewal
   run --macos --computer_name=test
-  [[ -s worker && -f checked ]] || fail "renewal never started: $outcome"
-  pid=$(<worker)
-  if kill -0 "$pid" 2>/dev/null; then
-    kill "$pid" 2>/dev/null || true
-    fail "renewal survived: $outcome"
-  fi
+  [[ -s renewal && -f checked ]] || fail "renewal never started: $outcome"
+  read -r worker child <renewal
+  for pid in "$worker" "$child"; do
+    if kill -0 "$pid" 2>/dev/null; then
+      kill "$pid" 2>/dev/null || true
+      fail "renewal PID $pid survived: $outcome (worker $worker, child $child)"
+    fi
+  done
   if [[ $outcome == success ]]; then
     [[ $result == 0 ]] || fail 'macOS setup failed'
   else

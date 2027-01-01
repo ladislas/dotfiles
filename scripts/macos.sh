@@ -7,10 +7,19 @@ try osascript -e 'tell application "System Settings" to quit'
 
 # Wait in the renewal shell itself so stopping it cannot orphan a sleep process.
 zmodload zsh/zselect || exit 1
-while kill -0 "$$"; do
-	sudo -n true
-	zselect -t 6000  # one minute, in hundredths of a second
-done 2>/dev/null &
+(
+	# Only this worker owns the renewal child. Interrupt its wait, then reap
+	# even if the signal arrived between starting sudo and recording its PID.
+	renewal_pid=""
+	trap '[[ -z $renewal_pid ]] || kill "$renewal_pid"; wait; exit' TERM HUP INT
+	while kill -0 "$$"; do
+		sudo -n true &
+		renewal_pid=$!
+		wait "$renewal_pid"
+		renewal_pid=""
+		zselect -t 6000  # one minute, in hundredths of a second
+	done
+) 2>/dev/null &
 sudo_keepalive_pid=$!
 
 ###############################################################################
