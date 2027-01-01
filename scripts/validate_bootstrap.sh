@@ -81,21 +81,17 @@ reject '--macos requires a computer name' --dry-run --macos
 bootstrap --hello || { diagnostics; fail 'hello'; }
 grep -q 'The following commands have failed but it' "$work/output" || fail 'missing recoverable failure summary'
 
+echo 'Synthetic desktop recovery'
+clean /usr/bin/python3 -B "$root/scripts/test_desktop.py"
+
 echo 'Dock manifest failure reporting'
 DOCK_TEST_ROOT="$work/dock-test"
 mkdir -p "$DOCK_TEST_ROOT/scripts/helpers"
 ln -s "$root/scripts/apps_config.sh" "$DOCK_TEST_ROOT/scripts/apps_config.sh"
-ln -s "$root/scripts/dock.sh" "$DOCK_TEST_ROOT/scripts/dock.sh"
+for module in desktop_state.py desktop_dock.py; do
+  cp "$root/scripts/$module" "$DOCK_TEST_ROOT/scripts/"
+done
 ln -s "$root/scripts/helpers/include.sh" "$DOCK_TEST_ROOT/scripts/helpers/include.sh"
-ln -s "$root/scripts/helpers/try.sh" "$DOCK_TEST_ROOT/scripts/helpers/try.sh"
-cat >"$DOCK_TEST_ROOT/scripts/desktop_state.sh" <<'EOF'
-#!/usr/bin/env zsh
-typeset -ga managed_desktop_bootstrap_apps=()
-function managed_desktop_has_app { return 1 }
-function managed_desktop_bootstrap_root_missing { return 1 }
-function managed_desktop_quit_app { return 0 }
-function managed_desktop_sync_roots { return 0 }
-EOF
 cat >"$work/bin/dockutil" <<'EOF'
 #!/bin/sh
 exit 0
@@ -105,14 +101,9 @@ cat >"$DOCK_TEST_ROOT/run.zsh" <<EOF
 #!/usr/bin/env zsh
 typeset -gx DOTFILES_DIR="$DOCK_TEST_ROOT"
 typeset -gx HOME="$work/dock-home"
-typeset -gx TEMP_FILE="\$(mktemp)"
 typeset -ga FAILED_COMMANDS=()
 typeset -ga CAN_FAIL_COMMANDS=()
 source "\$DOTFILES_DIR/scripts/helpers/include.sh"
-function try {
-  . "\$DOTFILES_DIR/scripts/helpers/try.sh" "\$@"
-}
-alias try_can_fail='try -x'
 mkdir -p "\$HOME"
 source "\$DOTFILES_DIR/scripts/apps_config.sh"
 EOF
@@ -121,7 +112,7 @@ if clean /bin/zsh -f "$DOCK_TEST_ROOT/run.zsh" >"$work/dock-failure.log" 2>&1; t
 fi
 grep -q 'Dock manifest not found' "$work/dock-failure.log" || fail 'missing Dock manifest error output'
 grep -q 'The following commands have failed' "$work/dock-failure.log" || fail 'missing failed command summary for Dock manifest failure'
-grep -q 'apply_dock_manifest' "$work/dock-failure.log" || fail 'missing apply_dock_manifest failure entry'
+grep -q 'desktop apply' "$work/dock-failure.log" || fail 'missing desktop apply failure entry'
 ! grep -q 'command not found: print_error' "$work/dock-failure.log" || fail 'unexpected print_error shell failure present'
 
 echo 'Dry-run leaves the redirected home absent'

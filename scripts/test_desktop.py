@@ -1,0 +1,287 @@
+"""Synthetic desktops only. No command may reach the host."""
+import os
+import plistlib
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import desktop_state as sync
+import desktop_dock as dock
+
+
+class Desktop(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        base = Path(temp.name).resolve()
+        self.home = base / "home"
+        self.repo = base / "repo"
+        self.local = self.home / "Library"
+        self.tracked = self.repo / "Library"
+        self.tsv = self.repo / "config/dock.tsv"
+        self.tsv.parent.mkdir(parents=True)
+        self.folder = self.home / "Folder"
+        self.folder.mkdir(parents=True)
+        self.manifest = dock.HEADER + "\nothers\tfolder\talways\t~/Folder\t\t0\t2\n"
+        self.tsv.write_text(self.manifest)
+        self.original = {"persistent-apps": [], "persistent-others": [], "opaque": 1}
+        self.state = self.original.copy()
+        self.calls = []
+        self.failure = ""
+        for mock in (patch.dict(os.environ, HOME=str(self.home), CI="1"),
+                     patch.object(subprocess, "run", self.command),
+                     patch.object(dock, "OPTIONAL_APPS", {"~/Absent.app"}),
+                     patch.object(shutil, "which", return_value="/stub")):
+            mock.start()
+            self.addCleanup(mock.stop)
+        self.tree = Path("Developer/Xcode/UserData")
+        self.hidden = self.tree / "Provisioning Profiles/keep"
+        self.file = Path(sync.FILES[0])
+        for root, value in ((self.local, b"old"), (self.tracked, b"new")):
+            for name in (*sync.FILES, *[d + "/item" for d in sync.DIRS], self.hidden):
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(value)
+                os.utime(path, (100, 100))
+
+    def command(self, args, **kwargs):
+        self.calls.append(args)
+        cmd, *rest = args
+        output = b""
+        if cmd == "defaults":
+            if rest[0] == "export":
+                output = plistlib.dumps(self.state)
+            elif self.failure != "restore":
+                self.state = plistlib.loads(kwargs["input"])
+        elif cmd == "dockutil":
+            if "--remove" in rest:
+                self.state["persistent-others"] = []
+            elif self.failure == "interrupt":
+                raise KeyboardInterrupt
+            elif self.failure in ("add", "restore") and len(self.state["persistent-others"]) == 1:
+                raise subprocess.CalledProcessError(1, args)
+            elif self.failure != "silent":
+                self.assertEqual(rest[-6:], ["--display", "stack", "--view", "grid", "--sort", "name"])
+                self.seed_dock()
+        elif cmd == "osascript":
+            if self.failure == "denied":
+                raise subprocess.CalledProcessError(1, args)
+            output = b"busy\n" if self.failure == "busy" else b"stopped\n"
+        elif cmd not in ("killall", "mdfind"):
+            self.fail("unexpected command")
+        return subprocess.CompletedProcess(args, 0, stdout=output)
+
+    def seed_dock(self):
+        self.state["persistent-others"] = [{
+            "tile-type": "directory-tile",
+            "tile-data": {"file-data": {"_CFURLString": self.folder.as_uri()},
+                          "arrangement": 1, "displayas": 0, "showas": 2},
+        }]
+
+    def run_sync(self, direction="apply"):
+        return sync.sync(direction, self.repo)
+
+    def test_preflight(self):
+        for direction, source in (("apply", self.tracked), ("export", self.local)):
+            self.seed_dock()
+            for name in ("Preferences/com.apple.symbolichotkeys.plist", "Services"):
+                path = source / name
+                saved = source / "saved"
+                path.rename(saved)
+                for invalid in ("missing", "empty", "wrong", "link", "unreadable"):
+                    if invalid == "missing" and name == "Services" and direction == "export":
+                        continue
+                    if invalid == "link":
+                        path.symlink_to(saved)
+                    elif invalid == "unreadable":
+                        shutil.copytree(saved, path) if saved.is_dir() else shutil.copy(saved, path)
+                        path.chmod(0)
+                    elif invalid != "missing":
+                        if saved.is_dir() == (invalid == "empty"):
+                            path.mkdir()
+                        else:
+                            path.write_bytes(b"" if invalid == "empty" else b"x")
+                    with self.subTest(direction=direction, name=name, invalid=invalid):
+                        with self.assertRaises((ValueError, OSError)):
+                            self.run_sync(direction)
+                    if path.is_symlink() or path.is_file():
+                        path.unlink()
+                    elif path.exists():
+                        path.chmod(0o700)
+                        shutil.rmtree(path)
+                saved.rename(path)
+        self.assertFalse(any(c[0] == "dockutil" for c in self.calls))
+        self.assertEqual((self.local / self.file).read_bytes(), b"old")
+        self.assertEqual((self.tracked / self.file).read_bytes(), b"new")
+
+    def test_bad_manifest_or_tools(self):
+        for suffix in ("", "apps\tapp\talways\t/missing.app", "apps\tapp\tif-installed\t/unknown.app",
+                       "apps\tapp\tif-installed\t~/Absent.app",
+                       "others\tfolder\talways\t~/Folder\t1", "others\tfolder\talways\t~/Folder\t1\t3\t0",
+                       "bad\tapp\talways\t~/Folder"):
+            self.tsv.write_text(dock.HEADER + "\n" + suffix)
+            with self.assertRaises(ValueError):
+                self.run_sync()
+        for malformed in ("wrong header\n", self.manifest + "apps\tapp\talways\t~/Missing.app"):
+            self.tsv.write_text(malformed)
+            with self.assertRaises(ValueError):
+                self.run_sync()
+        self.tsv.write_text(self.manifest)
+        with patch.object(shutil, "which", side_effect=lambda c: c != "dockutil"), self.assertRaises(ValueError):
+            self.run_sync()
+        self.assertFalse(any(c[0] != "defaults" for c in self.calls))
+
+    def test_quit(self):
+        self.seed_dock()
+        for direction in ("apply", "export"):
+            for self.failure in ("denied", "busy"):
+                with self.assertRaises((ValueError, subprocess.CalledProcessError)):
+                    self.run_sync(direction)
+        self.assertEqual((self.local / self.file).read_bytes(), b"old")
+        self.assertEqual((self.tracked / self.file).read_bytes(), b"new")
+        self.assertFalse(any(c[0] == "dockutil" for c in self.calls))
+
+    def test_round_trip(self):
+        for direction, source, target in (("apply", self.tracked, self.local),
+                                          ("export", self.local, self.tracked)):
+            extra = target / "Services/extra"
+            extra.write_bytes(b"keep")
+            (source / self.file).write_bytes(b"abc")
+            (target / self.file).write_bytes(b"xyz")
+            for root in (source, target):
+                os.utime(root / self.file, (500, 500))
+            before = (target / self.hidden).read_bytes()
+            run = self.run_sync(direction)
+            self.assertEqual(run.stat().st_mode & 0o777, 0o700)
+            self.assertNotIn(self.repo, run.parents)
+            self.assertEqual((target / self.file).read_bytes(), b"abc")
+            self.assertEqual((run / "Library" / self.file).read_bytes(), b"xyz")
+            self.assertFalse((run / "Library" / self.hidden).exists())
+            self.assertEqual((target / self.hidden).read_bytes(), before)
+            self.assertEqual(extra.read_bytes(), b"keep")
+            self.assertEqual((run / "Library/Services/extra").read_bytes(), b"keep")
+            if direction == "export":
+                self.assertEqual((run / "dock.tsv").read_text(), self.manifest)
+                self.assertIn("1\t0\t2", self.tsv.read_text())
+            extra.unlink()
+
+    def test_recover_generations(self):
+        self.seed_dock()
+        for direction, source, target in (("export", self.local, self.tracked),
+                                          ("apply", self.tracked, self.local)):
+            with self.subTest(direction=direction):
+                self.recover(direction, source, target)
+
+    def recover(self, direction, source, target):
+        def contents():
+            return {p.relative_to(target): p.read_bytes() for p in target.rglob("*") if p.is_file()}
+
+        removed = target / "Colors/extra"
+        removed.write_bytes(b"first")
+        (source / self.file).write_bytes(b"one")
+        initial = contents()
+        first = self.run_sync(direction)
+        removed.unlink()
+        (source / self.file).write_bytes(b"two")
+        intermediate = contents()
+        second = self.run_sync(direction)
+        (source / self.file).write_bytes(b"three")
+        latest = contents()
+        real = sync.replace
+
+        def interrupt(*args):
+            real(*args)
+            raise KeyboardInterrupt
+
+        with patch.object(sync, "replace", interrupt), self.assertRaises(KeyboardInterrupt):
+            self.run_sync(direction)
+        self.assertNotEqual(contents(), latest)
+        third, = set(first.parent.glob(direction + "-*")) - {first, second}
+        for run, expected in ((third, latest), (second, intermediate), (first, initial)):
+            shutil.copytree(run / "Library", target, dirs_exist_ok=True)
+            self.assertEqual(contents(), expected)
+        self.run_sync(direction)
+        self.assertEqual((target / self.file).read_bytes(), b"three")
+        self.assertEqual((first / "Library/Colors/extra").read_bytes(), b"first")
+        removed.unlink()
+
+    def test_created_and_optional(self):
+        (self.local / "Services/item").unlink()
+        self.tsv.write_text(self.manifest + "apps\tapp\tif-installed\t~/Absent.app\n")
+        run = self.run_sync()
+        self.assertEqual((self.local / "Services/item").read_bytes(), b"new")
+        self.assertIn('"Services/item": "create"', (run / "plan.json").read_text())
+        self.assertFalse((run / "Library/Services/item").exists())
+        self.assertEqual(sum("--add" in c for c in self.calls), 1)
+
+    def test_unsafe_backup_and_destination(self):
+        link = self.home / ".local"
+        link.symlink_to(self.repo)
+        with self.assertRaises(ValueError):
+            self.run_sync()
+        link.unlink()
+        item = self.local / "Services/item"
+        item.unlink()
+        item.symlink_to(self.local / self.hidden)
+        with self.assertRaises(ValueError):
+            self.run_sync()
+        self.assertEqual((self.local / self.hidden).read_bytes(), b"old")
+        self.assertFalse(any(c[0] == "dockutil" for c in self.calls))
+
+    def test_false_success(self):
+        with patch.object(os, "replace", return_value=None):
+            with self.assertRaisesRegex(ValueError, "verification"):
+                self.run_sync()
+        self.assertEqual((self.local / self.file).read_bytes(), b"old")
+        self.assertFalse(any(c[0] == "dockutil" for c in self.calls))
+
+    def test_installed_apps(self):
+        with patch.object(dock, "OPTIONAL_APPS", {"~/Example.app"}):
+            (self.home / "Example.app").mkdir()
+            (self.home / "Required.app").mkdir()
+            plan = dock.parse(dock.HEADER + "\napps\tapp\tif-installed\t~/Example.app"
+                              "\napps\tapp\talways\t~/Required.app")
+        self.assertEqual([Path(args[1]).name for args in plan], ["Example.app", "Required.app"])
+
+    def test_failed_backup(self):
+        with patch.object(shutil, "copy2", lambda src, dst: dst.write_bytes(b"bad")):
+            with self.assertRaisesRegex(ValueError, "verification"):
+                self.run_sync()
+        self.assertEqual((self.local / self.file).read_bytes(), b"old")
+        self.assertFalse(any(c[0] == "dockutil" for c in self.calls))
+
+    def test_optional_export_and_no_tiles(self):
+        with self.assertRaises(ValueError):
+            self.run_sync("export")
+        self.seed_dock()
+        shutil.rmtree(self.local / self.tree)
+        self.run_sync("export")
+        self.assertEqual((self.tracked / self.tree / "item").read_bytes(), b"new")
+        self.assertEqual((self.tracked / self.hidden).read_bytes(), b"new")
+
+    def test_dock_recovery(self):
+        (self.home / "Second").mkdir()
+        self.tsv.write_text(self.manifest + "others\tfolder\talways\t~/Second\t\t0\t2\n")
+        for self.failure in ("add", "silent", "interrupt", "restore"):
+            self.original["persistent-others"] = [{"tile-type": "spacer-tile"}]
+            self.state = self.original.copy()
+            message = "unverified" if self.failure == "restore" else "previous domain restored"
+            with self.assertRaisesRegex(ValueError, message):
+                self.run_sync()
+            if self.failure != "restore":
+                self.assertEqual(self.state, self.original)
+        self.assertNotEqual(self.state, self.original)
+        saved = list(self.home.rglob("Dock.plist"))
+        self.assertEqual(len(saved), 4)
+        for path in saved:
+            self.assertEqual(plistlib.loads(path.read_bytes()), self.original)
+        self.failure = ""
+        dock.command("defaults", "import", "com.apple.dock", "-", data=saved[0].read_bytes())
+        self.assertEqual(self.state, self.original)
+
+
+if __name__ == "__main__":
+    unittest.main()
