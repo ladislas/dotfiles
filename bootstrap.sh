@@ -3,7 +3,6 @@
 trap 'exit 1' INT
 
 typeset -x DOTFILES_DIR="$(cd -- "$(dirname -- "$0")" && pwd)"
-typeset -gx TEMP_FILE="$(mktemp)"
 typeset -ga FAILED_COMMANDS=()
 typeset -ga CAN_FAIL_COMMANDS=()
 typeset -ga ARG_ARRAY=()
@@ -42,9 +41,7 @@ typeset -ga ALL_DOMAIN_FLAGS=(
 	"--macos"
 	"--brew"
 	"--apps-install"
-	"--apps-config"
 	"--dev"
-	"--rsync"
 )
 typeset -ga CI_DOMAIN_FLAGS=(
 	"--hello"
@@ -53,8 +50,6 @@ typeset -ga CI_DOMAIN_FLAGS=(
 	"--data"
 	"--dev"
 )
-
-trap 'rm -f "$TEMP_FILE"' EXIT HUP TERM
 
 source "$DOTFILES_DIR/scripts/helpers/include.sh"
 
@@ -72,7 +67,10 @@ function print_available_args {
 		"${DOMAIN_FLAGS[@]}"
 		"--computer_name=<value>"
 	)
-	printf '%s\n' "Please try again with one of those: ${available_args[*]}"
+	printf '%s\n' "Choose --all, --ci, or explicit domains. Do not mix presets and domains."
+	printf '%s\n' "--all excludes desktop state. Choose --apps-config (apply) or --rsync (export) explicitly."
+	printf '%s\n' "--all and --macos require --computer_name=<value>."
+	printf '%s\n' "Available arguments: ${available_args[*]}"
 }
 
 function fail_with_usage {
@@ -122,11 +120,41 @@ function parse_args {
 		shift
 	done
 
+	if [[ "$RUN_ALL" == true && "$RUN_CI" == true ]]; then
+		fail_with_usage "💥 Cannot combine --all and --ci."
+	fi
+	if [[ "$RUN_ALL" == true || "$RUN_CI" == true ]] && (( ${#ARG_ARRAY} )); then
+		fail_with_usage "💥 Cannot combine a preset with explicit domains."
+	fi
+	if args_contain '--apps-config' && args_contain '--rsync'; then
+		fail_with_usage "💥 Cannot combine desktop apply (--apps-config) and export (--rsync)."
+	fi
+
+	if [[ "$RUN_ALL" == true ]]; then
+		ARG_ARRAY=("${ALL_DOMAIN_FLAGS[@]}")
+	elif [[ "$RUN_CI" == true ]]; then
+		ARG_ARRAY=("${CI_DOMAIN_FLAGS[@]}")
+	fi
+
+	if array_is_empty "${ARG_ARRAY[@]}"; then
+		fail_with_usage "💥 No setup domains were selected."
+	fi
+
+	dedupe_array ARG_ARRAY
+
+	if [[ "$VERBOSE_LEVEL" -ge 2 ]]; then
+		alias try='try -vv'
+	elif [[ "$VERBOSE_LEVEL" -ge 1 ]]; then
+		alias try='try -v'
+	fi
+}
+
+function confirm_preset {
 	if [[ "$RUN_ALL" == true ]]; then
 		if [[ "$FORCE" != true ]]; then
 			echo ""
 			echo "🔥 🔥 🔥"
-			echo "You are about to run all the scripts. This is NOT recommended"
+			echo "You are about to run the --all preset (no desktop apply or export). This is NOT recommended"
 			echo "unless you know what you are doing! Unexpected behaviors can occur!"
 			echo "🔥 🔥 🔥"
 			echo ""
@@ -141,28 +169,14 @@ function parse_args {
 		fi
 
 		echo ""
-		echo "⚠️   Running bootstrap with all args! ⚠️"
+		echo "⚠️   Running bootstrap with --all! ⚠️"
 		echo "	${ALL_DOMAIN_FLAGS[*]}"
-		ARG_ARRAY=("${ALL_DOMAIN_FLAGS[@]}")
 	fi
 
 	if [[ "$RUN_CI" == true ]]; then
 		echo ""
 		echo "🔬 Running bootstrap for testing with the following args: 🧪"
 		echo "	${CI_DOMAIN_FLAGS[*]}"
-		ARG_ARRAY=("${CI_DOMAIN_FLAGS[@]}")
-	fi
-
-	if array_is_empty "${ARG_ARRAY[@]}"; then
-		fail_with_usage "💥 No setup domains were selected."
-	fi
-
-	dedupe_array ARG_ARRAY
-
-	if [[ "$VERBOSE_LEVEL" -ge 2 ]]; then
-		alias try='try -vv'
-	elif [[ "$VERBOSE_LEVEL" -ge 1 ]]; then
-		alias try='try -v'
 	fi
 }
 
@@ -398,8 +412,13 @@ function run_bootstrap {
 }
 
 parse_args "$@"
-configure_runtime_paths
 validate_execution_plan
+confirm_preset
+
+typeset -gx TEMP_FILE
+TEMP_FILE="$(mktemp)" || exit 1
+trap 'rm -f "$TEMP_FILE"' EXIT HUP TERM
+configure_runtime_paths
 install_prerequisites
 ensure_sudo_if_needed
 run_bootstrap
