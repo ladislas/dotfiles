@@ -82,33 +82,54 @@ function link_zsh_config {
 }
 
 function safe_link {
-	local source_path="$1"
-	local target_path="$2"
-	local target_parent
-	local backup_root
-	local backup_stamp
-	local backup_path
+	local source_path="$1" target_path="$2" parent="${2:h}"
+	local template="$parent/.bootstrap-link.XXXXXXXX" slot
+	local conflict=false
 
-	target_parent="$(dirname -- "$target_path")"
-	mkdir -p "$target_parent" || return 1
-
-	if [ -L "$target_path" ]; then
-		if [ "$(readlink "$target_path")" = "$source_path" ]; then
-			return 0
-		fi
-		rm -f "$target_path" || return 1
-	elif [ -e "$target_path" ]; then
-		backup_root="$target_parent/.bootstrap-backup"
-		backup_stamp="$(date +%Y%m%d%H%M%S)"
-		backup_path="$backup_root/$(basename -- "$target_path").$backup_stamp"
-		if in_sandbox; then
-			check_redirected_paths "$backup_path" || return 1
-		fi
-		mkdir -p "$backup_root" || return 1
-		mv "$target_path" "$backup_path" || return 1
+	if [[ ! -e "$source_path" ]]; then
+		print -ru2 -- "Missing link source: $source_path"
+		return 1
+	fi
+	if in_sandbox; then
+		check_redirected_paths "$parent" || return 1
+	fi
+	# Keep trailing newlines in link text significant during command substitution.
+	if [[ -L "$target_path" && "$(readlink -n "$target_path" && print .)" == "$source_path." ]]; then
+		return 0
 	fi
 
-	ln -s "$source_path" "$target_path"
+	if [[ -L "$target_path" || -e "$target_path" ]]; then
+		conflict=true
+		local backups="$parent/.bootstrap-backup"
+		if in_sandbox; then
+			check_redirected_paths "$backups" || return 1
+		fi
+		template="$backups/${target_path:t}.XXXXXXXX"
+	fi
+	mkdir -p "${template:h}" || return 1
+	slot="$(mktemp -d "$template")" || return 1
+	{
+		ln -s "$source_path" "$slot/new" || return 1
+		if $conflict; then
+			mv "$target_path" "$slot/original" || return 1
+		fi
+		if [[ ! -e "$target_path" && ! -L "$target_path" ]] && mv "$slot/new" "$target_path"; then
+			return 0
+		fi
+
+		# Never restore over a new occupant or move into its directory.
+		if $conflict; then
+			if [[ -e "$target_path" || -L "$target_path" ]] || ! mv "$slot/original" "$target_path"; then
+				print -ru2 -- "Could not restore $target_path. Recover from: $slot/original"
+			fi
+		fi
+		return 1
+	} always {
+		[[ ! -L "$slot/new" ]] || rm -f "$slot/new"
+		if [[ ! -e "$slot/original" && ! -L "$slot/original" ]]; then
+			rmdir "$slot"
+		fi
+	}
 }
 
 function ask_for_sudo {

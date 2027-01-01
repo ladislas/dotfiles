@@ -45,7 +45,7 @@ fi
 
 echo "❌ ($duration)"
 
-if [[ "$verbose" == true ]]; then
+if [[ "$verbose" == true || "$1" == safe_link ]]; then
 	cat "$TEMP_FILE"
 fi
 

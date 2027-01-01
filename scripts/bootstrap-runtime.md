@@ -59,8 +59,8 @@ Sourced scripts may use these helpers from `scripts/helpers/include.sh`:
 - `is_ci`: true when `CI` is set
 - `in_sandbox`: true when bootstrap is running with redirected user-scoped paths
 - `args_contain <flag>`: true when the normalized execution plan includes a flag
-- `safe_link <source> <target>`: links the source at the target, moving conflicting
-  non-symlinks into a sibling `.bootstrap-backup/` directory first
+- `safe_link <source> <target>`: requires an existing source, leaves an exact link alone
+  and stages a replacement before moving a conflicting file, directory or link aside
 
 Command execution goes through these helpers from `bootstrap.sh`:
 
@@ -70,6 +70,21 @@ Command execution goes through these helpers from `bootstrap.sh`:
 
 Use `try` for operations that must succeed for the current domain to remain
 trustworthy. Use `try_can_fail` only for optional or best-effort work.
+
+## Recovering a bootstrap link
+
+Each conflict gets a unique directory beside the target, for example
+`~/.config/.bootstrap-backup/git.<random>/original` for `~/.config/git`.
+The original is moved intact. Inspect symlinks with `readlink`: relative links may
+resolve differently or appear broken while stored in the backup directory.
+
+If installation fails, bootstrap tries to put the original back. If it cannot,
+it prints the retained path even without `--verbose`. After an interruption,
+inspect the target and the matching backup directories before retrying. Preserve
+any new occupant separately. With the target absent (including no dangling link),
+move the chosen `original` back to the exact target path using `mv` without trailing
+slashes. Verify the contents or link text, then retry only the affected domain.
+A leftover `new` is the staged link, not the original.
 
 ## Sudo expectations
 
