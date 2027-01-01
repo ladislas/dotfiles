@@ -178,6 +178,11 @@ reject git mnoff main
 reject git rebdef
 git switch -q feature
 git remote set-url origin "$base/missing"
+reject git mmnoff
+git remote set-url --push origin "$remote"
+git remote set-url --add --push origin "$base/second"
+reject git mmnoff
+git remote set-url --delete --push origin 'second$'
 run fail git mmnoff
 grep 'built-in: git pull' "$HOME/trace"
 test "$(git branch --show-current)" = main
@@ -190,7 +195,79 @@ linked() {
 	cd "$base/linked"
 }
 
+# A rebases onto main while B can publish independently to the same feature.
+lease_case() {
+	local tool=$1 scenario=$2 old target peer
+	fixture "$tool: $scenario"
+	git switch -q main
+	change upstream
+	git push -q --no-follow-tags origin main
+	target=$(git rev-parse HEAD)
+	git clone -qb feature "$remote" "$base/a"
+	cd "$base/a"
+	git branch -q main origin/main
+	if [ "$tool" = wt ]; then linked; fi
+	change local
+	old=$(git rev-parse HEAD)
+	case $scenario in
+		rebase|concurrent) git push -q origin feature ;;
+		pushurl|fork)
+			git clone -q --bare "$remote" "$base/fork.git"
+			remote=$base/fork.git
+			if [ "$scenario" = pushurl ]; then
+				git remote set-url --push origin "$remote"
+			else
+				git remote add fork "$remote"
+				git config remote.pushDefault origin
+				git config branch.feature.pushRemote fork
+			fi ;;
+	esac
+	git clone -qb feature "$remote" "$base/b"
+	(cd "$base/b"; change peer)
+	peer=$(git -C "$base/b" rev-parse HEAD)
+	case $scenario in
+		unseen|fetched|pushurl|fork)
+			git -C "$base/b" push -q origin feature
+			if [ "$scenario" = fetched ]; then git fetch -q origin; fi
+			reject "$tool" mmnoff
+			grep -q 'unaccounted-for work' "$HOME/output" ;;
+		concurrent)
+			# Advance the remote AND refresh A's tracking ref during its rebase.
+			mkdir "$base/hooks"
+			git config core.hooksPath "$base/hooks"
+			cat > "$base/hooks/post-rewrite" <<'EOF'
+#!/bin/sh
+unset $(git rev-parse --local-env-vars)
+git -C "$PEER" push -q origin feature && git fetch -q origin
+EOF
+			chmod +x "$base/hooks/post-rewrite"
+			PEER=$base/b run fail "$tool" mmnoff
+			test "$(git rev-parse origin/feature)" = "$peer"
+			grep -F -- "--force-with-lease=refs/heads/feature:$old" "$HOME/trace" ;;
+		rebase|first)
+			local name=feature expected=$old
+			if [ "$scenario" = first ]; then
+				name=fresh; expected=''
+				git switch -qc "$name"
+			fi
+			if [ "$tool" = wt ]; then run ok wt mmnoff --no-remove; else run ok git mmnoff; fi
+			grep -F -- "--force-with-lease=refs/heads/$name:$expected " "$HOME/trace"
+			test "$(git rev-parse "$name")" != "$old"
+			test "$(git rev-parse "$name^")" = "$target"
+			test "$(git --git-dir="$remote" rev-parse "$name")" = "$(git rev-parse "$name")"
+			parents main "$target" "$(git rev-parse "$name")"
+			return ;;
+	esac
+	test "$(git --git-dir="$remote" rev-parse feature)" = "$peer"
+	test "$(git rev-parse main)" = "$target"
+	test "$(git branch --show-current)" = feature
+}
+
 for tool in git wt; do
+	for scenario in unseen fetched concurrent rebase first pushurl fork; do
+		lease_case "$tool" "$scenario"
+	done
+
 	fixture "$tool: patch already integrated"
 	change work
 	old=$(git rev-parse HEAD)

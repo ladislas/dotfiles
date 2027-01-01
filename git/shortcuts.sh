@@ -33,13 +33,28 @@ merge() {
 	git merge --no-ff --no-edit -m "🔀️ Merge branch '$1' into $2" "refs/heads/$1"
 }
 
-check_remote() {
-	git remote get-url --push -- "$1" >/dev/null || die 'Configure a push remote for the feature branch first.'
+# Pin the actual push destination before pull/rebase can refresh tracking refs.
+prepare_push() {
+	remote=$(git config --default "$1" --get remote.pushDefault)
+	remote=$(git config --default "$remote" --get "branch.$branch.pushRemote")
+	url=$(git remote get-url --push --all -- "$remote")
+	case $url in ''|*'
+'*) die 'Expected a single push URL.' ;; esac
+
+	feature_ref=refs/heads/$branch
+	refs=$(git ls-remote --refs -- "$url" "$feature_ref")
+	expected=$(printf '%s\n' "$refs" | awk -v ref="$feature_ref" '$2 == ref { print $1 }')
+	# An empty expectation allows creation only. Never fetch to justify a rewrite.
+	if [ -n "$expected" ]; then
+		git merge-base --is-ancestor "$expected" HEAD ||
+			die "Remote $remote/$branch has unaccounted-for work. Fetch and integrate it first."
+	fi
 }
 
 publish() {
 	[ "$(git branch --show-current)" = "$branch" ] || die 'Feature branch changed during merge.'
-	git push --force-with-lease="refs/heads/$branch" --no-follow-tags -- "$1" "HEAD:refs/heads/$branch"
+	[ "$(git remote get-url --push --all -- "$remote")" = "$url" ] || die 'Push destination changed during merge.'
+	git push --force-with-lease="refs/heads/$branch:$expected" --no-follow-tags -- "$remote" "HEAD:refs/heads/$branch"
 }
 
 command=$1
@@ -66,8 +81,8 @@ case $command in
 			exec git rebase --rebase-merges --no-update-refs "$ref"
 		fi
 		incoming HEAD "$ref"
-		remote=$(git for-each-ref --format='%(push:remotename)' "refs/heads/$branch")
-		check_remote "$remote"
+		fallback=$(git config --default origin --get "branch.$branch.remote")
+		prepare_push "$fallback"
 		git switch --no-guess "$target"
 		git pull --ff-only
 		git switch --no-guess "$branch"
@@ -76,7 +91,7 @@ case $command in
 		clean .
 		incoming HEAD "$ref"
 		printf %s "$branch" | pbcopy
-		publish "$remote"
+		publish
 		git switch --no-guess "$target"
 		merge "$branch" "$target"
 		git gl -n 20
@@ -94,13 +109,15 @@ case $command in
 		fi
 		if [ "$command" = wt-push ]; then
 			branch=$WT_MMNOFF_BRANCH
+			remote=$WT_MMNOFF_REMOTE
+			url=$WT_MMNOFF_URL
+			expected=$WT_MMNOFF_EXPECTED
 			git merge-base --is-ancestor refs/heads/main HEAD || die 'Rebase onto main before publishing.'
-			publish "$WT_MMNOFF_REMOTE"
+			publish
 			exit 0
 		fi
-		remote=$1
+		fallback=$1
 		shift
-		check_remote "$remote"
 		for arg do
 			case $arg in
 				--no-remove|--no-rebase|--no-squash|-y|--yes) ;;
@@ -112,11 +129,14 @@ case $command in
 			wt --version | awk -F '[v.]' '$2 > 0 || $3 >= 80 { ok=1 } END { exit !ok }' ||
 				die 'Signed merges require Worktrunk 0.80 or later.'
 		fi
+		prepare_push "$fallback"
 		# Older Worktrunk rebases inherit rebase.updateRefs. Preserve other -c options.
 		n=${GIT_CONFIG_COUNT:-0}
 		export "GIT_CONFIG_KEY_$n=rebase.updateRefs" "GIT_CONFIG_VALUE_$n=false" GIT_CONFIG_COUNT=$((n + 1))
 		common=$(git rev-parse --path-format=absolute --git-common-dir)
-		WT_MMNOFF_BRANCH=$branch WT_MMNOFF_REMOTE=$remote wt merge main --no-ff --no-commit "$@"
+		export WT_MMNOFF_BRANCH="$branch" WT_MMNOFF_REMOTE="$remote"
+		export WT_MMNOFF_URL="$url" WT_MMNOFF_EXPECTED="$expected"
+		wt merge main --no-ff --no-commit "$@"
 		git -C "$common" gl -n 20 refs/heads/main
 		;;
 	*) die "Unknown shortcut: $command" ;;
