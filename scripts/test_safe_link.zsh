@@ -42,7 +42,7 @@ for previous in old "$HOME/old" '../gone away'; do
   (( ${texts[(Ie)$previous]} )) || fail "lost link: $previous"
 done
 local bytes=("$(<$files[1])" "$(<$files[2])")
-[[ "${(o)bytes[*]}" == 'first second' ]] || fail 'lost file bytes'
+(( ${bytes[(Ie)first]} && ${bytes[(Ie)second]} )) || fail 'lost file bytes'
 
 # Inject failures at the filesystem boundary, including through the real try.
 target="$HOME/conflict"
