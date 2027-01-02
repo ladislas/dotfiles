@@ -153,8 +153,9 @@ Keep the Dock on the main display to show the app switcher there. This is a manu
 
 ## Desktop State Workflow
 
-Back up local state independently before syncing. Export and apply can replace or delete files,
-and the next sync can overwrite the previous backup. Run only the direction for this Mac:
+Back up local state independently before syncing. Both directions can replace managed files
+but keep destination-only Library files and save a separate recovery copy for each run.
+Run only the direction for this Mac:
 
 1. Make desktop preference and Dock changes on the main machine.
 2. Run `zsh bootstrap.sh --rsync` on the main machine to export the managed desktop roots back into the repo.
@@ -168,4 +169,67 @@ and the next sync can overwrite the previous backup. Run only the direction for 
 - `Library/**` tracked desktop files and directories are exported from the main machine with `--rsync`, then applied elsewhere with `--apps-config`.
 - `config/dock.tsv` is the canonical Dock manifest. Do not treat `com.apple.dock.plist` as a tracked source of truth.
 - `com.apple.symbolichotkeys.plist` remains part of the managed desktop export/apply flow.
-- Brave Browser and iTerm Dock entries are conditional and are only applied when those apps are installed.
+- Brave Browser, Slack, iTerm and Xcode Dock entries are conditional on installation.
+
+### Desktop safety and recovery
+
+Use a separate terminal (not iTerm), finish edits and keep an independent backup first.
+Both directions request that AppCleaner, iTerm, MacDown, Rectangle and Xcode quit and
+check for exit. Apply can still launch installed apps for first-time setup. Wait for
+dialogs before continuing. Do not reopen apps, edit files or run another sync concurrently.
+
+Apply requires every inventoried source. Export requires symbolic hotkeys; missing local
+app, dictionary or directory roots warn and skip. Empty, unreadable, linked or wrong-type
+sources fail. A directory must have nonempty managed content. The Dock needs at least one
+usable entry and every required target. List apps before folders; paths must be unique,
+as must labels within each section. Export still captures whole preferences: review
+changes privately before staging.
+
+**No automatic Library pruning.** Both directions create or replace managed regular files
+by content, not timestamp. Destination-only files stay, even on export. Review obsolete
+files separately; move confirmed removals aside yourself. Finder metadata and excluded
+Xcode state are neither synced nor backed up. Empty directories are not synchronized.
+Applying the TSV still replaces Dock tiles, including ones the exporter cannot represent.
+
+Each run that reaches backup prints a new private directory under
+`~/.local/state/dotfiles-desktop/{apply,export}-<random>/`. Keep generations until verified;
+they contain sensitive data. Nothing rotates them automatically.
+
+- `Library/`: pre-copy destination files in participating roots, including extras.
+- `Dock.plist`: previous full Dock domain, not a tracked source. Export also saves an
+  existing destination manifest as `dock.tsv`.
+- `plan.json`: intended creates, replacements and Dock work. Without a complete plan,
+  the snapshot may be incomplete. `completed.jsonl` records verified steps; a crash
+  can leave the last replacement unlogged.
+
+**Recovery drill:** stop, preserve the current state separately and choose the generation
+from *before* the unwanted change. Do not rerun to recover. Quit managed apps. Set
+`run` to that printed directory and `dest` to `$HOME/Library` for apply or the checkout's
+`Library` for export. Inspect the plan privately. For each affected relative file
+`rel`, check the destination and parents are not links, then restore and verify:
+
+```sh
+mkdir -p "$(dirname "$dest/$rel")" &&
+  cp -p "$run/Library/$rel" "$dest/$rel" &&
+  cmp "$run/Library/$rel" "$dest/$rel"
+```
+
+Move confirmed new files aside rather than deleting them. For export, restore and compare
+`dock.tsv` against `config/dock.tsv` the same way. Do not mirror the snapshot with delete.
+
+If Dock reconstruction fails, apply attempts to import and verify the original domain.
+After interruption or failed restoration, keep the backup. To restore manually on the same
+Mac, first save newer changes, then run:
+
+```sh
+defaults import com.apple.dock "$run/Dock.plist" &&
+  killall Dock &&
+  defaults export com.apple.dock - > "$run/recheck.plist" &&
+  /usr/bin/python3 -c 'import plistlib,sys; a,b=sys.argv[1:]; sys.exit(plistlib.load(open(a,"rb")) != plistlib.load(open(b,"rb")))' "$run/Dock.plist" "$run/recheck.plist"
+```
+
+Check the visible Dock too. If comparison fails, stop and investigate privately.
+Only individual file replacements are atomic. Library changes are not rolled back
+automatically. Verification covers bytes and persisted Dock state, not preference caches,
+UI refresh, ACLs or all filesystem metadata. App setup/quit can itself write state before
+the snapshot. Use the independent backup for that or for lost generations.
