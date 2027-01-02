@@ -26,6 +26,7 @@ typeset -ga DOMAIN_FLAGS=(
 	"--apps-install"
 	"--apps-config"
 	"--zsh"
+	"--login-shell"
 	"--git"
 	"--nvim"
 	"--data"
@@ -52,13 +53,15 @@ typeset -ga CI_DOMAIN_FLAGS=(
 	"--dev"
 )
 
-source "$DOTFILES_DIR/scripts/helpers/include.sh"
+source "$DOTFILES_DIR/scripts/helpers/include.sh" || exit 1
 
 function try {
-	. "$DOTFILES_DIR/scripts/helpers/try.sh" "$@"
+	. "$DOTFILES_DIR/scripts/helpers/try.sh" "$@" || exit 1
 }
 
-alias try_can_fail='try -x'
+function try_can_fail {
+	try -x "$@"
+}
 
 function print_available_args {
 	typeset -a available_args
@@ -69,7 +72,7 @@ function print_available_args {
 		"--computer_name=<value>"
 	)
 	printf '%s\n' "Choose --all, --ci, or explicit domains. Do not mix presets and domains."
-	printf '%s\n' "--all excludes desktop state. Choose --apps-config (apply) or --rsync (export) explicitly."
+	printf '%s\n' "--all excludes --login-shell and desktop state. Choose --apps-config (apply) or --rsync (export) explicitly."
 	printf '%s\n' "--all and --macos require --computer_name=<value>."
 	printf '%s\n' "Available arguments: ${available_args[*]}"
 }
@@ -143,12 +146,6 @@ function parse_args {
 
 	# Intersect in DOMAIN_FLAGS order so each selected domain runs once.
 	ARG_ARRAY=("${(@)DOMAIN_FLAGS:*ARG_ARRAY}")
-
-	if [[ "$VERBOSE_LEVEL" -ge 2 ]]; then
-		alias try='try -vv'
-	elif [[ "$VERBOSE_LEVEL" -ge 1 ]]; then
-		alias try='try -v'
-	fi
 }
 
 function confirm_preset {
@@ -205,13 +202,9 @@ function configure_runtime_paths {
 
 function detect_brew_prefix {
 	if command -v brew >/dev/null 2>&1; then
-		BREW_PREFIX="$(brew --prefix)"
-	elif test -d "/opt/homebrew/bin"; then
-		BREW_PREFIX="/opt/homebrew"
-	elif test -d "/usr/local/bin"; then
-		BREW_PREFIX="/usr/local"
-	else
-		BREW_PREFIX=""
+		BREW_PREFIX="$(brew --prefix)" || return 1
+	elif [[ -x /opt/homebrew/bin/brew ]]; then
+		BREW_PREFIX=/opt/homebrew
 	fi
 }
 
@@ -234,7 +227,7 @@ function add_brew_paths {
 function selection_requires_brew_bootstrap {
 	for arg in "${ARG_ARRAY[@]}"; do
 		case "$arg" in
-			--brew|--apps-install|--apps-config|--zsh)
+			--brew|--apps-install|--apps-config)
 				return 0
 				;;
 		esac
@@ -244,35 +237,33 @@ function selection_requires_brew_bootstrap {
 }
 
 function install_prerequisites {
-	if ! selection_requires_brew_bootstrap; then
-		detect_brew_prefix
-		add_brew_paths
-		return 0
-	fi
+	# --dev also needs gh on PATH, but must never trigger installation.
+	selection_requires_brew_bootstrap || args_contain --dev || return 0
+	detect_brew_prefix || {
+		print -u2 'Could not determine Homebrew prefix.'
+		exit 1
+	}
+	add_brew_paths
+	selection_requires_brew_bootstrap || return 0
 
 	print_section "Checking for brew & coreutils"
-
 	if ! command -v brew >/dev/null 2>&1; then
 		print_action "Install brew"
-		fake_try '/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"'
-		/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
-		if [ $? -ne 0 ]; then
-			echo "💥 Could not install Homebrew."
-			exit 1
-		fi
+		local installer
+		installer="$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)" &&
+			/bin/bash -c "$installer" && detect_brew_prefix && add_brew_paths &&
+			command -v brew >/dev/null 2>&1 || {
+				print -u2 'Could not install Homebrew. Check /opt/homebrew/bin/brew.'
+				exit 1
+			}
 	fi
-
-	detect_brew_prefix
-	add_brew_paths
 
 	if ! command -v gls >/dev/null 2>&1; then
 		print_action "Install coreutils"
-		fake_try 'brew install coreutils'
-		brew install coreutils
-		if [ $? -ne 0 ]; then
-			echo "💥 Could not install coreutils."
+		brew install coreutils && command -v gls >/dev/null 2>&1 || {
+			print -u2 'Could not install coreutils. Check gls on PATH.'
 			exit 1
-		fi
+		}
 		add_brew_paths
 	fi
 }
@@ -290,7 +281,7 @@ function validate_execution_plan {
 	typeset -a sandbox_unsupported=()
 	for arg in "${ARG_ARRAY[@]}"; do
 		case "$arg" in
-			--zsh|--brew|--apps-install|--apps-config|--macos|--rsync)
+			--zsh|--login-shell|--brew|--apps-install|--apps-config|--macos|--rsync)
 				sandbox_unsupported+=("$arg")
 				;;
 		esac
@@ -303,9 +294,7 @@ function validate_execution_plan {
 }
 
 function ensure_sudo_if_needed {
-	if args_contain '--zsh'; then
-		ask_for_sudo
-	elif args_contain '--macos' || args_contain '--brew'; then
+	if args_contain '--macos' || args_contain '--brew'; then
 		if ! sudo -n true 2>/dev/null; then
 			echo ""
 			echo "🔐 Args --macos & --brew require sudo to run. 🔐"
@@ -321,6 +310,57 @@ function stop_sudo_keepalive {
 		wait "$sudo_keepalive_pid" 2>/dev/null
 		sudo_keepalive_pid=""
 	fi
+}
+
+function select_login_shell {
+	local shell=/opt/homebrew/bin/zsh user account
+	if [[ ! -f "$shell" || ! -x "$shell" ]]; then
+		print -u2 "Missing executable $shell. Install Homebrew zsh first."
+		return 1
+	fi
+	user="$(id -un)" && account="$(dscl . -read "/Users/$user" UserShell)" &&
+		[[ "$account" == 'UserShell: /'* ]] || {
+			print -u2 'Cannot determine the current account login shell.'
+			return 1
+		}
+
+	grep -Fxq "$shell" /etc/shells
+	local registration=$?
+	if (( registration > 1 )); then
+		print -u2 'Cannot read /etc/shells.'
+		return 1
+	elif (( registration == 1 )); then
+		print_action "Register $shell"
+		printf '\n%s\n' "$shell" | sudo tee -a /etc/shells >/dev/null &&
+			grep -Fxq "$shell" /etc/shells || {
+				print -u2 "Could not register $shell in /etc/shells."
+				return 1
+			}
+	fi
+	if [[ "$account" != "UserShell: $shell" ]]; then
+		print_action "Change login shell to $shell"
+		chsh -s "$shell" && account="$(dscl . -read "/Users/$user" UserShell)" &&
+			[[ "$account" == "UserShell: $shell" ]] || {
+				print -u2 "Could not verify $shell as the login shell for $user. Retry --login-shell."
+				return 1
+			}
+	fi
+}
+
+function clone_nvim {
+	local target="$1" stage
+	mkdir -p "${target:h}" || return 1
+	stage="$(mktemp -d "${target:h}/.nvim.XXXXXXXX")" || return 1
+	{
+		git clone --recursive https://github.com/ladislas/nvim "$stage" || return $?
+		[[ -d "$stage/.git" && ! -e "$target" && ! -L "$target" ]] || {
+			print -u2 "Cannot publish Neovim config. Check the clone and $target."
+			return 1
+		}
+		mv -n "$stage" "$target" && [[ ! -e "$stage" && -d "$target/.git" ]]
+	} always {
+		[[ ! -d "$stage" ]] || rm -rf "$stage"
+	}
 }
 
 function run_domain {
@@ -342,24 +382,16 @@ function run_domain {
 	elif [[ "$1" == --zsh ]]; then
 		print_section 'Starting zsh configuration script'
 
-		if [ -n "$BREW_PREFIX" ] && ! fgrep -q "${BREW_PREFIX}/bin/zsh" /etc/shells; then
-			print_action 'Setting brew zsh as default shell'
-			try sudo sh -c "printf '%s\\n' '${BREW_PREFIX}/bin/zsh' >> /etc/shells"
-			try chsh -s "${BREW_PREFIX}/bin/zsh"
-		fi
-
 		print_action 'Clean up zcompdump'
 		try rm -f ~/.zcompdump
 		try rm -f "$DOTFILES_DIR/zsh/.zcompdump"
 		try rm -f "$DOTFILES_DIR/zsh/.zcompdump.zwc"
 
-		if [ -n "$BREW_PREFIX" ]; then
-			print_action "chmod $BREW_PREFIX/share for completion"
-			try chmod -R go-w "$BREW_PREFIX/share"
-		fi
-
 		print_action 'Symlink config files'
 		link_zsh_config
+	elif [[ "$1" == --login-shell ]]; then
+		print_section 'Selecting Homebrew zsh as login shell'
+		select_login_shell
 	elif [[ "$1" == --git ]]; then
 		print_section 'Starting git configuration script'
 		print_action 'Include shared Git defaults'
@@ -369,14 +401,17 @@ function run_domain {
 		try chmod 700 "$HOME/.gnupg"
 		try safe_link "$DOTFILES_DIR/gnupg/gpg-agent.conf" "$HOME/.gnupg/gpg-agent.conf"
 	elif [[ "$1" == --nvim ]]; then
-		nvim_config_path="${XDG_CONFIG_HOME:-$HOME/.config}/nvim"
+		local nvim_config_path="${XDG_CONFIG_HOME:-$HOME/.config}/nvim"
 
 		print_section 'Starting neovim configuration script'
-		if [ -e "$nvim_config_path" ]; then
-			print_action "Neovim config already exists at $nvim_config_path, skipping clone"
+		if [[ -d "$nvim_config_path" ]]; then
+			print_action "Skipping existing Neovim directory (unverified): $nvim_config_path"
+		elif [[ -e "$nvim_config_path" || -L "$nvim_config_path" ]]; then
+			print -u2 "Not a directory: $nvim_config_path. Inspect and move it aside before retrying --nvim."
+			return 1
 		else
-			print_action 'Git clone neovim config'
-			try git clone --recursive https://github.com/ladislas/nvim "$nvim_config_path"
+			print_action 'git clone --recursive https://github.com/ladislas/nvim'
+			try clone_nvim "$nvim_config_path"
 		fi
 	elif [[ "$1" == --data ]]; then
 		print_section 'Starting XDG Data configuration script'
@@ -389,7 +424,7 @@ function run_domain {
 		source "$DOTFILES_DIR/scripts/dev.sh"
 	elif [[ "$1" == --macos ]]; then
 		print_section 'Starting macOS configuration script'
-		source "$DOTFILES_DIR/scripts/macos.sh"
+		source "$DOTFILES_DIR/scripts/macos.sh" || return 1
 		stop_sudo_keepalive
 	elif [[ "$1" == --rsync ]]; then
 		print_section 'Starting rsync configuration script'
@@ -418,6 +453,9 @@ if in_sandbox; then
 fi
 install_prerequisites
 for domain in "${ARG_ARRAY[@]}"; do
-	run_domain "$domain"
+	run_domain "$domain" || {
+		FAILED_COMMANDS+=("$domain")
+		list_failed_commands
+	}
 done
 list_failed_commands

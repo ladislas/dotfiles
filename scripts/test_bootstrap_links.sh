@@ -23,9 +23,15 @@ ln -s "$gh_bin" "$work/bin/gh"
 printf '%s\n' '#!/bin/sh' 'test "$*" = --prefix' >"$work/bin/brew"
 cat >"$work/bin/git" <<'EOF'
 #!/bin/sh
-[ "$*" = "clone --recursive https://github.com/ladislas/nvim $HOME/.config/nvim" ] || exit 1
+[ "$1 $2 $3" = "clone --recursive https://github.com/ladislas/nvim" ] || exit 1
 echo clone >>"$TMPDIR/clones"
-mkdir "$4"
+case $4 in "$HOME/.config/.nvim."*) ;; *) exit 2 ;; esac
+mkdir "$4/.git" || exit 3
+if [ -e "$TMPDIR/submodule-failure" ]; then
+  echo 'submodule checkout failed' >&2
+  exit 31
+fi
+echo installed >"$4/init.lua"
 EOF
 chmod +x "$work/bin/"{brew,git}
 

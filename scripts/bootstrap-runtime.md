@@ -21,7 +21,7 @@ Bootstrap exports or initializes the following values before domain scripts run:
 `BOOTSTRAP_HOME` redirects `HOME`, XDG config, data, cache and state roots, and `GH_CONFIG_DIR`.
 Use a fresh private directory. Bootstrap rejects symlinks in redirected write parents (including
 backup directories), but the links it creates intentionally point into the checkout. It rejects
-`--zsh`, `--brew`, `--apps-install`, `--apps-config`, `--macos` and `--rsync` in this mode.
+`--zsh`, `--login-shell`, `--brew`, `--apps-install`, `--apps-config`, `--macos` and `--rsync` in this mode.
 
 Redirection happens **after** shell startup. It does not isolate the checkout, temporary files,
 credentials, PATH, other tool settings or network access. For example, `--nvim` can still clone
@@ -69,7 +69,11 @@ Command execution goes through these helpers from `bootstrap.sh`:
   failure and continues
 
 Use `try` for operations that must succeed for the current domain to remain
-trustworthy. Use `try_can_fail` only for optional or best-effort work.
+trustworthy. Use `try_can_fail` only for optional or best-effort work. Wrap leaf commands only:
+the capture file is shared. Never wrap another `try` or a sourced domain script. A selected
+script that cannot be sourced or returns nonzero is fatal. Required failures always show
+captured diagnostics. `-v` adds optional failure output and `-vv` adds successful output.
+Desktop commands report safe operation names, not private arguments or preference values.
 
 ## Recovering a bootstrap link
 
@@ -88,8 +92,11 @@ A leftover `new` is the staged link, not the original.
 
 ## Sudo expectations
 
-- For `--brew`, `--macos` or `--zsh`, bootstrap checks authorization after confirmation and
+- For `--brew` or `--macos`, bootstrap checks authorization after confirmation and
   before prerequisites or domain scripts. `--force` does not bypass this check.
+- `--zsh` only installs configuration. The explicit `--login-shell` domain uses sudo only
+  to add a missing exact entry to `/etc/shells`. It verifies registration and checks the
+  account's `UserShell` independently, including after `chsh`.
 - `scripts/macos.sh` renews cached authorization non-interactively. Bootstrap stops and waits
   for the renewal process when the domain finishes or bootstrap exits, including on INT, HUP or TERM.
 - Other domains must request sudo explicitly if they perform privileged work

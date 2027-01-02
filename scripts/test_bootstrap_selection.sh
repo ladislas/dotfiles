@@ -31,7 +31,7 @@ case "$1 $2" in
   'echo Hello, World!') echo hello >> domains ;;
   "safe_link $PWD/zsh") echo zsh >> domains ;;
   "install_git_config $PWD/git") echo git >> domains ;;
-  'git clone') echo nvim >> domains ;;
+  'clone_nvim '*) echo nvim >> domains ;;
   "safe_link $PWD/data/sample") echo data >> domains ;;
 esac
 STUBS
@@ -100,7 +100,8 @@ for force in '' --force; do
   done
 done
 
-for domain in --brew --macos --zsh; do
+redirect="$work/redirect" reject --login-shell
+for domain in --brew --macos; do
   deny=yes run --hello "$domain" --computer_name=test
   [[ $result == 1 && ! -s domains && ! -s plan ]] || fail "expected authorization failure before setup: $domain (status $result)"
   grep -qx 'sudo -v' calls || fail "missing authorization request: $domain"
@@ -117,6 +118,8 @@ if grep -qx confirm calls; then fail 'unexpected confirmation'; fi
 answer=n run --all --computer_name=test
 [[ $result == 0 && $(<calls) == confirm && ! -s plan && ! -s domains ]] || fail 'declined --all ran commands'
 
+deny=yes accept '--zsh' zsh --zsh
+if grep -Eq '^(sudo|chsh|curl|try chmod -R) ' calls; then fail 'system changes during --zsh'; fi
 accept '--hello --git --nvim --data --dev' 'hello git nvim data dev' --ci --ci
 ci=true accept '--git' git --git --git
 accept '--brew --apps-config --dev' 'brew apps_config dev' --dev --apps-config --brew --apps-config
