@@ -131,7 +131,7 @@ def iterm(data, roster):
         if not re.fullmatch(r'[0-9A-Fa-f-]{36}', guid) or not label(shared.get('Name')):
             continue
         # Keep reviewed names and absent shared profiles, never discover new local ones.
-        fields = profile(source.get(guid, shared))
+        fields = profile(source.get(guid, {})) or profile(shared)
         if fields:
             selected.append(dict(fields, Guid=guid, Name=shared['Name']))
             if guid == data.get('Default Bookmark Guid'):

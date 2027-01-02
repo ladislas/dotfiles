@@ -145,6 +145,28 @@ class Desktop(unittest.TestCase):
         self.run_sync()
         self.assertEqual(plistlib.loads((self.local / name).read_bytes()), result)
 
+    def test_profile_roster_survives_missing_portable_fields(self):
+        self.seed_dock()
+        name = sync.prefs.ITERM
+        guid = "00000000-0000-4000-8000-000000000001"
+        reviewed = {"Guid": guid, "Name": "Reviewed", "Rows": 42}
+        (self.tracked / name).write_bytes(plistlib.dumps({
+            "New Bookmarks": [dict(reviewed, Command="PRIVATE")]}))
+        local = {"Guid": guid, "Name": "PRIVATE", "Working Directory": "/Users/PRIVATE"}
+        other = {"Guid": "00000000-0000-4000-8000-000000000002", "Name": "Other", "Rows": 33}
+        results = []
+        for rows in (None, 55):
+            if rows:
+                local["Rows"] = rows
+            (self.local / name).write_bytes(plistlib.dumps({
+                "HideTab": True, "New Bookmarks": [local, other]}))
+            self.run_sync("export")
+            results.append(plistlib.loads((self.tracked / name).read_bytes()))
+        self.assertEqual(results, [
+            {"HideTab": True, "New Bookmarks": [reviewed]},
+            {"HideTab": True, "New Bookmarks": [dict(reviewed, Rows=55)]},
+        ])
+
     def test_nested_preferences(self):
         self.seed_dock()
         cases = {
