@@ -7,6 +7,9 @@ redirect="$home"
 mkdir -p "$home"
 env -i HOME="$home" TMPDIR="$work/tmp" PATH=/usr/bin:/bin /bin/bash "$root/scripts/test_bootstrap_selection.sh"
 
+echo 'Portable configuration and staging isolation'
+env -i PATH=/usr/bin:/bin /bin/bash "$root/scripts/test_portable_config.sh"
+
 echo 'Link conflicts and recovery'
 mkdir "$work/links"
 clean HOME="$work/links" BOOTSTRAP_HOME="$work/links" /bin/zsh -f "$root/scripts/test_safe_link.zsh" "$root"
@@ -56,9 +59,9 @@ for parent in .config .local .local/share .local/state/gh .gnupg .config/worktru
   mkdir -p "$(dirname "$home/$parent")"
   ln -s "$work/outside" "$home/$parent"
   if [[ $parent == .config/.bootstrap-backup ]]; then
-    mkdir "$home/.config/git"
-    reject 'Running safe_link' --git
-    [[ -d $home/.config/git && ! -L $home/.config/git ]] || fail 'moved original through backup link'
+    ln -s "$root/git" "$home/.config/git"
+    reject 'Running install_git_config' --git
+    [[ -L $home/.config/git && $home/.config/git -ef $root/git ]] || fail 'moved original through backup link'
   else
     reject 'Unsafe redirected path' --git --data --dev
     reject 'Unsafe redirected path' --dry-run --git --data --dev
@@ -88,7 +91,7 @@ echo 'Dock manifest failure reporting'
 DOCK_TEST_ROOT="$work/dock-test"
 mkdir -p "$DOCK_TEST_ROOT/scripts/helpers"
 ln -s "$root/scripts/apps_config.sh" "$DOCK_TEST_ROOT/scripts/apps_config.sh"
-for module in desktop_state.py desktop_dock.py; do
+for module in desktop_state.py desktop_dock.py desktop_preferences.py; do
   cp "$root/scripts/$module" "$DOCK_TEST_ROOT/scripts/"
 done
 ln -s "$root/scripts/helpers/include.sh" "$DOCK_TEST_ROOT/scripts/helpers/include.sh"

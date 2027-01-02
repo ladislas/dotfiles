@@ -56,7 +56,10 @@ if [[ "$OSTYPE" == darwin* ]]; then
 	fi
 
 	# Load any machine-local path or SDK overrides outside the shared repo config.
-	local_zsh_hook="${ZSH_LOCAL_RC:-${XDG_CONFIG_HOME:-$HOME/.config}/zsh/local.zsh}"
+	local_zsh_hook="${ZSH_LOCAL_RC:-${XDG_CONFIG_HOME:-$HOME/.config}/zsh-local/local.zsh}"
+	if [[ -z "$ZSH_LOCAL_RC" && ! -e "$local_zsh_hook" ]]; then
+		local_zsh_hook="${XDG_CONFIG_HOME:-$HOME/.config}/zsh/local.zsh"
+	fi
 	if [ -f "$local_zsh_hook" ] ; then
 		. "$local_zsh_hook"
 	fi

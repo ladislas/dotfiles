@@ -137,9 +137,31 @@ brew install --no-quarantine adoptopenjdk
 brew install --no-quarantine mactex-no-gui
 ```
 
-## Apps Settings
+## Local Git and Zsh configuration
 
-Apps must be launched first before syncronizing the settings. The script takes care of that but sometimes it might take a little longer or you might need to accept a dialog box.
+Before upgrading, back up your Git and shell files privately, including ignored files.
+Inspect pending edits to `git/config` and `zsh/local.zsh` before updating the checkout:
+save any machine-only Git settings separately and resolve tracked edits yourself.
+Do not use `git config --global` while the old Git directory link is still in place.
+
+- Run `zsh bootstrap.sh --git`. Under `${XDG_CONFIG_HOME:-$HOME/.config}/git`, the old
+  link to this checkout is backed up and replaced by a real directory. A real existing
+  config gets a private backup and keeps its settings after the new include. The
+  include reads shared identity, signing defaults, aliases, policy and credential
+  helpers via `dotfiles.inc`. The shortcut script, ignore and attributes files are
+  linked individually; existing local ignore and attributes files take priority.
+  Git reads `~/.gitconfig` last. Keep local overrides there or after the include;
+  leave the managed header first. Verify the files and effective signing settings
+  privately before committing. Keys and passphrases are not installed.
+- Run `zsh bootstrap.sh --zsh` for shell setup (including login-shell setup).
+  The shared directory remains linked. Edit `${XDG_CONFIG_HOME:-$HOME/.config}/zsh-local/local.zsh`,
+  not the link. Bootstrap copies a regular legacy `zsh/local.zsh` there only if absent.
+  An explicit `ZSH_LOCAL_RC` wins, even when its file is missing. Otherwise only the
+  new file or, if absent, the ignored legacy fallback is sourced. After verifying
+  a new shell, move any leftover legacy copy outside the checkout privately.
+- Stop on unexpected links, conflicting files or interrupted setup. Inspect the
+  [bootstrap backups](scripts/bootstrap-runtime.md#recovering-a-bootstrap-link) before
+  retrying. Backups of a link preserve the link, not an independent copy of its target.
 
 ## App Switcher Display
 
@@ -166,24 +188,36 @@ Run only the direction for this Mac:
 ### Source-of-Truth Rules
 
 - The main machine is the source of truth for managed desktop state.
-- `Library/**` tracked desktop files and directories are exported from the main machine with `--rsync`, then applied elsewhere with `--apps-config`.
+- Only the four named color palettes, two Xcode themes and two keybinding files in
+  `scripts/desktop_state.py` are managed as whole files. No directory discovery.
+- `scripts/desktop_preferences.py` selects symbolic hotkeys, iTerm appearance, fonts,
+  colors and restricted shortcuts, Rectangle window preferences and shortcuts, and
+  MacDown 3000 editor and rendering settings. No legacy MacDown import. Install
+  MacDown 3000 separately if needed. Xcode preferences, other UserData, AppCleaner,
+  spelling data and Services stay local; sync never removes installed workflows.
+- Apply merges selected fields, matching iTerm profiles by GUID and preserving
+  other profiles and nested local settings. Export uses the reviewed profile IDs
+  and names already in the tracked file, not newly discovered profiles or renames.
+  Restore the reviewed roster from Git before exporting if the file is lost.
+- Review additions explicitly. Inspect decoded plists privately with `plutil -p`,
+  check profile and shortcut contents, new Dock paths and `git status --short`,
+  then stage only reviewed files. Export never stages anything. Keep personal
+  values and recovery snapshots out of commits, logs and issue discussions.
 - `config/dock.tsv` is the canonical Dock manifest. Do not treat `com.apple.dock.plist` as a tracked source of truth.
-- `com.apple.symbolichotkeys.plist` remains part of the managed desktop export/apply flow.
 - Brave Browser, Slack, iTerm and Xcode Dock entries are conditional on installation.
 
 ### Desktop safety and recovery
 
 Use a separate terminal (not iTerm), finish edits and keep an independent backup first.
-Both directions request that AppCleaner, iTerm, MacDown, Rectangle and Xcode quit and
+Both directions request that iTerm, MacDown 3000, Rectangle and Xcode quit and
 check for exit. Apply can still launch installed apps for first-time setup. Wait for
 dialogs before continuing. Do not reopen apps, edit files or run another sync concurrently.
 
-Apply requires every inventoried source. Export requires symbolic hotkeys; missing local
-app, dictionary or directory roots warn and skip. Empty, unreadable, linked or wrong-type
-sources fail. A directory must have nonempty managed content. The Dock needs at least one
-usable entry and every required target. List apps before folders; paths must be unique,
-as must labels within each section. Export still captures whole preferences: review
-changes privately before staging.
+Unavailable apps are skipped. Apply requires each participating source. Export requires
+symbolic hotkeys; other missing local files warn and skip. Empty, unreadable, linked or
+wrong-type sources fail. An optional plist without selected fields is skipped.
+The Dock needs at least one usable entry and every required target. List apps before
+folders; paths must be unique, as must labels within each section.
 
 **No automatic Library pruning.** Both directions create or replace managed regular files
 by content, not timestamp. Destination-only files stay, even on export. Review obsolete
@@ -195,7 +229,7 @@ Each run that reaches backup prints a new private directory under
 `~/.local/state/dotfiles-desktop/{apply,export}-<random>/`. Keep generations until verified;
 they contain sensitive data. Nothing rotates them automatically.
 
-- `Library/`: pre-copy destination files in participating roots, including extras.
+- `Library/`: pre-copy destination files, including extras in participating asset folders.
 - `Dock.plist`: previous full Dock domain, not a tracked source. Export also saves an
   existing destination manifest as `dock.tsv`.
 - `plan.json`: intended creates, replacements and Dock work. Without a complete plan,
