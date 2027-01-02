@@ -362,8 +362,8 @@ function run_domain {
 		link_zsh_config
 	elif [[ "$1" == --git ]]; then
 		print_section 'Starting git configuration script'
-		print_action 'Symlink git config'
-		try safe_link "$DOTFILES_DIR/git" "${XDG_CONFIG_HOME:-$HOME/.config}/git"
+		print_action 'Include shared Git defaults'
+		try install_git_config "$DOTFILES_DIR/git" "${XDG_CONFIG_HOME:-$HOME/.config}/git"
 		print_action 'Symlink GPG agent config'
 		try mkdir -p "$HOME/.gnupg"
 		try chmod 700 "$HOME/.gnupg"

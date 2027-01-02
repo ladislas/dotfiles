@@ -29,12 +29,14 @@ class Desktop(unittest.TestCase):
         self.tsv.write_text(self.manifest)
         self.original = {"persistent-apps": [], "persistent-others": [], "opaque": 1}
         self.state = self.original.copy()
+        self.run_process = subprocess.run
         self.calls = []
         self.failure = ""
         self.raw_sections = set()
         for mock in (patch.dict(os.environ, HOME=str(self.home), CI="1"),
                      patch.object(subprocess, "run", self.command),
                      patch.object(dock, "OPTIONAL_APPS", {"~/Absent.app"}),
+                     patch.object(sync, "installed", return_value=True),
                      patch.object(shutil, "which", return_value="/stub")):
             mock.start()
             self.addCleanup(mock.stop)
@@ -42,10 +44,12 @@ class Desktop(unittest.TestCase):
         self.hidden = self.tree / "Provisioning Profiles/keep"
         self.file = Path(sync.FILES[0])
         for root, value in ((self.local, b"old"), (self.tracked, b"new")):
-            for name in (*sync.FILES, *[d + "/item" for d in sync.DIRS], self.hidden):
+            for name in (*sync.FILES, *sync.PREFERENCES, self.hidden):
                 path = root / name
                 path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_bytes(value)
+                sample = {"HideTab": True, "gapSize": 1, "extensionTables": True,
+                          "AppleSymbolicHotKeys": {"1": {"enabled": True}}}
+                path.write_bytes(plistlib.dumps(sample) if name in sync.PREFERENCES else value)
                 os.utime(path, (100, 100))
 
     def command(self, args, **kwargs):
@@ -80,7 +84,7 @@ class Desktop(unittest.TestCase):
             if self.failure == "denied":
                 raise subprocess.CalledProcessError(1, args)
             output = b"busy\n" if self.failure == "busy" else b"stopped\n"
-        elif cmd not in ("killall", "mdfind"):
+        elif cmd not in ("killall", "mdfind", "open"):
             self.fail("unexpected command")
         return subprocess.CompletedProcess(args, 0, stdout=output)
 
@@ -93,6 +97,93 @@ class Desktop(unittest.TestCase):
             data.update(arrangement=1, displayas=0, showas=2)
         return {"tile-type": "directory-tile" if section == "others" else "file-tile",
                 "tile-data": data}
+
+    def test_private_export(self):
+        self.seed_dock()
+        name = "Preferences/com.googlecode.iterm2.plist"
+        guid = "00000000-0000-4000-8000-000000000001"
+        profile = {"Name": "Default", "Guid": guid, "Rows": 42,
+                   "Foreground Color": {"Red Component": 0.5, "Account": "PRIVATE"},
+                   "Command": "/Users/PRIVATE", "History": ["PRIVATE"]}
+        data = {"New Bookmarks": [profile], "Account": "PRIVATE", "HideTab": True}
+        (self.tracked / name).write_bytes(plistlib.dumps(data))
+        data["New Bookmarks"].append({"Name": "PRIVATE", "Guid": "local"})
+        (self.local / name).write_bytes(plistlib.dumps(data))
+        retired = ["Services/example.workflow/file", "Spelling/LocalDictionary",
+                   "Preferences/com.apple.dt.Xcode.plist", "Preferences/com.uranusjr.macdown.plist",
+                   "Preferences/net.freemacsoft.AppCleaner.plist", "Colors/unreviewed.clr",
+                   self.tree / "IDEFindNavigatorScopes.plist"]
+        for key in retired:
+            path = self.local / key
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"PRIVATE")
+        self.run_sync("export")
+        result = plistlib.loads((self.tracked / name).read_bytes())
+        self.assertNotIn("PRIVATE", str(result))
+        self.assertEqual(result["New Bookmarks"][0]["Rows"], 42)
+        for key in retired:
+            self.assertFalse((self.tracked / key).exists())
+        # Inspect actual index blobs in a new private repository, not just the working file.
+        def git(*args):
+            return self.run_process(["/usr/bin/git", *args], cwd=self.repo, check=True,
+                                    env={"HOME": str(self.home), "GIT_CONFIG_NOSYSTEM": "1"},
+                                    stdout=subprocess.PIPE).stdout
+
+        git("init", "-q")
+        git("add", "Library")
+        self.assertEqual(plistlib.loads(git("show", ":Library/" + name)), result)
+        for key in retired:
+            self.assertNotIn(str(key).encode(), git("ls-files"))
+        profile["Rows"] = 10
+        (self.local / name).write_bytes(plistlib.dumps(data))
+        self.run_sync()
+        self.run_sync()
+        profile["Rows"] = 42
+        self.assertEqual(plistlib.loads((self.local / name).read_bytes()), data)
+        # A fresh app has no local profile to merge with.
+        (self.local / name).unlink()
+        self.run_sync()
+        self.assertEqual(plistlib.loads((self.local / name).read_bytes()), result)
+
+    def test_nested_preferences(self):
+        self.seed_dock()
+        cases = {
+            sync.prefs.MACDOWN: ("editorBaseFontInfo", {"name": "Mono", "size": 13}),
+            sync.prefs.RECTANGLE: ("maximize", {"keyCode": 7, "modifierFlags": 42}),
+            sync.prefs.HOTKEYS: ("AppleSymbolicHotKeys", {"7": {"enabled": False}}),
+            sync.prefs.ITERM: ("GlobalKeyMap", {"0x1-0x2": {"Action": 2, "Text": ""}}),
+        }
+        for name, (field, approved) in cases.items():
+            value = dict(approved, history="PRIVATE")
+            if name == sync.prefs.ITERM:
+                value["0x2-0x3"] = {"Action": 10, "Text": "/Users/PRIVATE"}
+            (self.local / name).write_bytes(plistlib.dumps({field: value, "Account": "PRIVATE"}))
+        self.run_sync("export")
+        for name, (field, approved) in cases.items():
+            self.assertEqual(plistlib.loads((self.tracked / name).read_bytes()), {field: approved})
+            (self.local / name).write_bytes(plistlib.dumps({field: {"local": 1}, "Account": "PRIVATE"}))
+        self.run_sync()
+        for name, (field, approved) in cases.items():
+            self.assertEqual(plistlib.loads((self.local / name).read_bytes()),
+                             {field: dict(approved, local=1), "Account": "PRIVATE"})
+
+    def test_unavailable_preferences(self):
+        self.seed_dock()
+        path = self.local / sync.prefs.MACDOWN
+        path.write_bytes(plistlib.dumps({"Account": "PRIVATE"}))
+        shared = self.tracked / sync.prefs.MACDOWN
+        before = shared.read_bytes()
+        self.run_sync("export")
+        self.assertEqual(shared.read_bytes(), before)
+        with patch.object(sync, "installed", side_effect=lambda app: app != "MacDown 3000"):
+            self.run_sync()
+        self.assertEqual(plistlib.loads(path.read_bytes()), {"Account": "PRIVATE"})
+        self.assertFalse(any("MacDown" in c or "AppCleaner" in c for c in self.calls))
+        path.write_bytes(b"malformed")
+        self.calls.clear()
+        with self.assertRaises(ValueError):
+            self.run_sync()
+        self.assertFalse(any(c[0] in ("osascript", "dockutil") for c in self.calls))
 
     def test_path_formats(self):
         app = self.home / "My %20 App.app"
@@ -157,12 +248,12 @@ class Desktop(unittest.TestCase):
     def test_preflight(self):
         for direction, source in (("apply", self.tracked), ("export", self.local)):
             self.seed_dock()
-            for name in ("Preferences/com.apple.symbolichotkeys.plist", "Services"):
+            for name in (sync.prefs.HOTKEYS, sync.FILES[1]):
                 path = source / name
                 saved = source / "saved"
                 path.rename(saved)
                 for invalid in ("missing", "empty", "wrong", "link", "unreadable"):
-                    if invalid == "missing" and name == "Services" and direction == "export":
+                    if invalid == "missing" and name == sync.FILES[1] and direction == "export":
                         continue
                     if invalid == "link":
                         path.symlink_to(saved)
@@ -217,7 +308,7 @@ class Desktop(unittest.TestCase):
     def test_round_trip(self):
         for direction, source, target in (("apply", self.tracked, self.local),
                                           ("export", self.local, self.tracked)):
-            extra = target / "Services/extra"
+            extra = target / "Colors/extra"
             extra.write_bytes(b"keep")
             (source / self.file).write_bytes(b"abc")
             (target / self.file).write_bytes(b"xyz")
@@ -232,7 +323,7 @@ class Desktop(unittest.TestCase):
             self.assertFalse((run / "Library" / self.hidden).exists())
             self.assertEqual((target / self.hidden).read_bytes(), before)
             self.assertEqual(extra.read_bytes(), b"keep")
-            self.assertEqual((run / "Library/Services/extra").read_bytes(), b"keep")
+            self.assertEqual((run / "Library/Colors/extra").read_bytes(), b"keep")
             if direction == "export":
                 self.assertEqual((run / "dock.tsv").read_text(), self.manifest)
                 self.assertIn("1\t0\t2", self.tsv.read_text())
@@ -279,13 +370,13 @@ class Desktop(unittest.TestCase):
         removed.unlink()
 
     def test_created_and_optional(self):
-        (self.local / "Services/item").unlink()
+        (self.local / self.file).unlink()
         self.tsv.write_text(dock.HEADER + "\napps\tapp\tif-installed\t~/Absent.app\n"
                             "others\tfolder\talways\t~/Folder\t\t0\t2\n")
         run = self.run_sync()
-        self.assertEqual((self.local / "Services/item").read_bytes(), b"new")
-        self.assertIn('"Services/item": "create"', (run / "plan.json").read_text())
-        self.assertFalse((run / "Library/Services/item").exists())
+        self.assertEqual((self.local / self.file).read_bytes(), b"new")
+        self.assertIn(f'"{self.file}": "create"', (run / "plan.json").read_text())
+        self.assertFalse((run / "Library" / self.file).exists())
         self.assertEqual(sum("--add" in c for c in self.calls), 1)
 
     def test_unsafe_backup_and_destination(self):
@@ -294,7 +385,7 @@ class Desktop(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.run_sync()
         link.unlink()
-        item = self.local / "Services/item"
+        item = self.local / self.file
         item.unlink()
         item.symlink_to(self.local / self.hidden)
         with self.assertRaises(ValueError):
@@ -330,7 +421,7 @@ class Desktop(unittest.TestCase):
         self.seed_dock()
         shutil.rmtree(self.local / self.tree)
         self.run_sync("export")
-        self.assertEqual((self.tracked / self.tree / "item").read_bytes(), b"new")
+        self.assertEqual((self.tracked / sync.FILES[4]).read_bytes(), b"new")
         self.assertEqual((self.tracked / self.hidden).read_bytes(), b"new")
 
     def test_dock_recovery(self):

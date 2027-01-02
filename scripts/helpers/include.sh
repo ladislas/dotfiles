@@ -76,13 +76,59 @@ function check_redirected_paths {
 	done
 }
 
+function preserve_zsh_override {
+	local config="${XDG_CONFIG_HOME:-$HOME/.config}"
+	local legacy="$config/zsh/local.zsh" dest="$config/zsh-local/local.zsh"
+	[[ -e "$legacy" || -L "$legacy" ]] || return 0
+	[[ ! -L "$dest" && ! -L "${dest:h}" && "${dest:A}" != "${DOTFILES_DIR:A}"/* ]] || return 1
+	[[ ! -f "$dest" ]] || return 0
+	[[ -f "$legacy" && ! -L "$legacy" && ! -e "$dest" ]] || return 1
+	if in_sandbox; then
+		check_redirected_paths "${dest:h}" || return 1
+	fi
+	install_entry "$legacy" "$dest" zsh-local
+}
+
 function link_zsh_config {
+	try preserve_zsh_override
 	try safe_link "$DOTFILES_DIR/symlink/.zshenv" "$HOME/.zshenv"
 	try safe_link "$DOTFILES_DIR/zsh" "${XDG_CONFIG_HOME:-$HOME/.config}/zsh"
 }
 
+# A real XDG config keeps global writes local. Git reads ~/.gitconfig afterwards.
+function install_git_config {
+	local shared="$1" dir="$2" file="$2/config" global="$HOME/.gitconfig" item first
+	if in_sandbox; then
+		check_redirected_paths "${dir:h}" || return 1
+	fi
+	[[ "${dir:h:A}" != "${DOTFILES_DIR:A}"/* && "${dir:h:A}" != "${DOTFILES_DIR:A}" ]] || return 1
+	[[ "${global:A}" != "${DOTFILES_DIR:A}"/* ]] || return 1
+	if [[ -L "$dir" ]]; then
+		[[ "$dir" -ef "$shared" ]] || return 1
+		install_entry "$shared" "$dir" git-dir || return 1
+	fi
+	mkdir -p "$dir" || return 1
+	[[ ! -L "$file" && ( ! -e "$file" || -f "$file" ) ]] || return 1
+	safe_link "$shared/config" "$dir/dotfiles.inc" || return 1
+	for item in shortcuts.sh ignore gitattributes; do
+		if [[ ( "$item" == ignore || "$item" == gitattributes ) && -f "$dir/$item" ]]; then
+			continue
+		fi
+		safe_link "$shared/$item" "$dir/$item" || return 1
+	done
+	if [[ -f "$file" ]]; then
+		IFS= read -r first < "$file" || true
+		[[ "$first" != '# dotfiles: shared Git defaults' ]] || return 0
+	fi
+	install_entry "$shared/config" "$file" git-config
+}
+
 function safe_link {
-	local source_path="$1" target_path="$2" parent="${2:h}"
+	install_entry "$1" "$2" link
+}
+
+function install_entry {
+	local source_path="$1" target_path="$2" parent="${2:h}" kind="$3"
 	local template="$parent/.bootstrap-link.XXXXXXXX" slot
 	local conflict=false
 
@@ -94,7 +140,7 @@ function safe_link {
 		check_redirected_paths "$parent" || return 1
 	fi
 	# Keep trailing newlines in link text significant during command substitution.
-	if [[ -L "$target_path" && "$(readlink -n "$target_path" && print .)" == "$source_path." ]]; then
+	if [[ "$kind" == link && -L "$target_path" && "$(readlink -n "$target_path" && print .)" == "$source_path." ]]; then
 		return 0
 	fi
 
@@ -109,7 +155,18 @@ function safe_link {
 	mkdir -p "${template:h}" || return 1
 	slot="$(mktemp -d "$template")" || return 1
 	{
-		ln -s "$source_path" "$slot/new" || return 1
+		case "$kind" in
+			link) ln -s "$source_path" "$slot/new" || return 1 ;;
+			git-dir) mkdir -m 700 "$slot/new" || return 1 ;;
+			zsh-local)
+				cat "$source_path" > "$slot/new" && chmod 600 "$slot/new" || return 1 ;;
+			git-config)
+				(
+					printf '%s\n' '# dotfiles: shared Git defaults' '[include]' '    path = dotfiles.inc' || exit 1
+					if [[ -f "$target_path" ]]; then cat "$target_path"; fi
+				) > "$slot/new" || return 1
+				chmod 600 "$slot/new" || return 1 ;;
+		esac
 		if $conflict; then
 			mv "$target_path" "$slot/original" || return 1
 		fi
@@ -125,7 +182,11 @@ function safe_link {
 		fi
 		return 1
 	} always {
-		[[ ! -L "$slot/new" ]] || rm -f "$slot/new"
+		if [[ -L "$slot/new" || -f "$slot/new" ]]; then
+			rm -f "$slot/new"
+		elif [[ -d "$slot/new" ]]; then
+			rmdir "$slot/new"
+		fi
 		if [[ ! -e "$slot/original" && ! -L "$slot/original" ]]; then
 			rmdir "$slot"
 		fi

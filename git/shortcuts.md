@@ -1,7 +1,7 @@
 # Merge shortcuts
 
 Start on a clean local branch, including untracked files. These commands use
-`git/shortcuts.sh` from the linked XDG Git directory. They reject detached HEAD,
+`git/shortcuts.sh` linked into the local XDG Git directory. They reject detached HEAD,
 self-merges and missing local branches. An already integrated source stops the
 merge with a nonzero exit, including when a rebase drops the last patch.
 

@@ -11,7 +11,12 @@ trap 'rm -rf "$HOME"' EXIT
 export XDG_CONFIG_HOME=$HOME/.config WORKTRUNK_CONFIG_PATH=$root/config/worktrunk/config.toml
 export PATH=$HOME/bin:$PATH GIT_CONFIG_NOSYSTEM=1 GIT_ALLOW_PROTOCOL=file GIT_EDITOR=: GIT_PAGER=cat
 mkdir -p "$HOME/bin" "$XDG_CONFIG_HOME"
-cp -R "$root/git" "$XDG_CONFIG_HOME/"
+mkdir "$HOME/fixture"
+cp -R "$root/git" "$HOME/fixture/"
+ZDOTDIR="$HOME" ZSH_LOCAL_RC="$HOME/local.zsh" DOTFILES_DIR="$HOME/fixture" /bin/zsh -f -c '
+	source "$1/scripts/helpers/include.sh"
+	install_git_config "$DOTFILES_DIR/git" "$XDG_CONFIG_HOME/git"
+' _ "$root"
 cat > "$HOME/bin/gh" <<'EOF'
 #!/bin/sh
 echo "$DEFAULT"

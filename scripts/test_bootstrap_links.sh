@@ -66,7 +66,15 @@ fixture() {
 
 fixtures() {
   local phase=$1
-  fixture .config/git git /config $'[bootstrap]\n\tfixture = original-git'
+  if [[ $phase == seed ]]; then
+    mkdir -p "$home/.config/git"
+    printf '[bootstrap]\n\tfixture = original-git\n' >"$home/.config/git/config"
+  else
+    [[ ! -L $home/.config/git && ! -L $home/.config/git/config ]] || fail 'linked global config'
+    [[ $(clean /usr/bin/git config --get bootstrap.fixture) == original-git ]] || fail 'lost Git override'
+    clean /usr/bin/git config --get alias.rebdef >/dev/null || fail 'missing Git defaults'
+    [[ $home/.config/git/shortcuts.sh -ef $root/git/shortcuts.sh ]] || fail 'missing shortcut helper'
+  fi
   fixture .local/share/pandoc data/pandoc /custom-reference.txt 'original pandoc'
   fixture .editorconfig symlink/.editorconfig '' '# original editorconfig'
   fixture .config/worktrunk/config.toml config/worktrunk/config.toml '' '# original worktrunk'

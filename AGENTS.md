@@ -19,12 +19,12 @@ Intel Macs or Touch Bar hardware.
 - **Bootstrap:** keep one ordered plan in `bootstrap.sh` for preview and execution. Exit
   `--dry-run` after validation and display, before prompts, writes, discovery, sudo or domain scripts.
   Follow the [runtime contract](scripts/bootstrap-runtime.md) for paths, privileges and failures.
-  `symlink/` supplies home files; `git/` and `zsh/` link under `~/.config`, data under `~/.local/share`.
+  `symlink/` supplies home files; Git defaults are included from a local config; `zsh/` links under `~/.config`, data under `~/.local/share`.
 - **Shell:** `symlink/.zshenv` sets `ZDOTDIR`. Keep `zsh/.zshenv` safe for non-interactive shells.
   Order interactive modules in `zsh/.zshrc`, with highlighting last. Keep prompt Git checks cheap.
-  Until [#84](https://github.com/ladislas/dotfiles/issues/84) is fixed, set `ZSH_LOCAL_RC` before
-  starting zsh to point to a file outside the checkout. The default `~/.config/zsh/local.zsh`
-  follows the config symlink into the checkout, where Git can stage it.
+  Use an isolated
+  `ZSH_LOCAL_RC` for tests to avoid sourcing personal overrides, including the legacy fallback.
+  Follow the [migration guide](README.md#local-git-and-zsh-configuration) for writable paths.
 - **Git:** follow the [shortcut safeguards](git/shortcuts.md). Keep aliases branch-neutral and avoid
   duplicating `gh` commands or depending on unmanaged tools.
 - **Desktop:** follow the [desktop workflow](README.md#desktop-state-workflow). Export `Library/**`

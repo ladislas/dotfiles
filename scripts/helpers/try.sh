@@ -45,7 +45,7 @@ fi
 
 echo "❌ ($duration)"
 
-if [[ "$verbose" == true || "$1" == safe_link ]]; then
+if [[ "$verbose" == true || "$1" == safe_link || "$1" == install_git_config ]]; then
 	cat "$TEMP_FILE"
 fi
 

@@ -31,7 +31,8 @@ Temporary Items
 .apdisk
 
 
-### ZSH dumps & history
+### ZSH local overrides, dumps & history
+/zsh/local.zsh
 .zcompdump*
 .zcompcache
 .zhistory

@@ -30,7 +30,7 @@ echo "try $*" >> calls
 case "$1 $2" in
   'echo Hello, World!') echo hello >> domains ;;
   "safe_link $PWD/zsh") echo zsh >> domains ;;
-  "safe_link $PWD/git") echo git >> domains ;;
+  "install_git_config $PWD/git") echo git >> domains ;;
   'git clone') echo nvim >> domains ;;
   "safe_link $PWD/data/sample") echo data >> domains ;;
 esac
