@@ -208,6 +208,21 @@ Run only the direction for this Mac:
 4. Run `zsh bootstrap.sh --apps-config` on another machine to apply the managed desktop state and Dock manifest.
 5. Run `zsh bootstrap.sh --macos --computer_name=<name>` to apply the explicit macOS defaults and stable machine name.
 
+### Dynamic iTerm badges
+
+For a reviewed profile, sync keeps a single optional text reference such as
+`\(user.status?)` and direct color references such as `user.tint` for the base,
+light and dark badge colors. It also keeps the badge font, maximum width and
+height, and top and right margins. The session supplies the values. Without a
+producer the optional text should be empty.
+
+To capture an already configured profile, follow the safety steps below and run
+`zsh bootstrap.sh --rsync` once on the main Mac. Privately review the decoded
+iTerm plist for the expected references and layout, review the rest of the export,
+then commit only the reviewed changes. On the other Mac, pull that commit before
+running `zsh bootstrap.sh --apps-config`. Check the badge in a new session before
+and after the producer sets the variables.
+
 ### Source-of-Truth Rules
 
 - The main machine is the source of truth for managed desktop state.
