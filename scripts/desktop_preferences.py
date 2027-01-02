@@ -1,4 +1,5 @@
 """Portable plist fields only. Never copy an unfiltered container from a source."""
+import math
 import plistlib
 import re
 
@@ -77,13 +78,41 @@ COLORS = [f'Ansi {i} Color' for i in range(16)] + [
 ]
 
 
+USER_VARIABLE = r'user\.[A-Za-z_][A-Za-z0-9_]*'
+
+
+def badge(data):
+    result = {}
+    text = data.get('Badge Text')
+    if isinstance(text, str) and re.fullmatch(rf'\\\({USER_VARIABLE}\?\)', text):
+        result['Badge Text'] = text
+
+    bindings = data.get('Bindings')
+    if isinstance(bindings, dict):
+        for key in ('Badge Color', 'Badge Color (Light)', 'Badge Color (Dark)'):
+            value = bindings.get(key)
+            if isinstance(value, str) and re.fullmatch(USER_VARIABLE, value):
+                result.setdefault('Bindings', {})[key] = value
+
+    # iTerm2's badge editor stores fractions (up to 95%) and nonnegative margins.
+    for key in ('Badge Max Width', 'Badge Max Height', 'Badge Top Margin', 'Badge Right Margin'):
+        value = data.get(key)
+        if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
+            continue
+        if key in ('Badge Max Width', 'Badge Max Height') and value > 0.95:
+            continue
+        result[key] = value
+    return result
+
+
 def profile(data):
     result = numbers(data, ('ASCII Anti Aliased', 'Non-ASCII Anti Aliased', 'Blinking Cursor',
                             'Blur', 'Blur Radius', 'Columns', 'Cursor Type', 'Horizontal Spacing',
                             'Minimum Contrast', 'Option Key Sends', 'Right Option Key Sends',
                             'Rows', 'Scrollback Lines', 'Smart Cursor Color', 'Transparency',
                             'Use Bold Font', 'Use Bright Bold', 'Use Italic Font', 'Vertical Spacing'))
-    for key in ('Normal Font', 'Non Ascii Font'):
+    result.update(badge(data))
+    for key in ('Normal Font', 'Non Ascii Font', 'Badge Font'):
         if label(data.get(key)):
             result[key] = data[key]
     for key in COLORS:

@@ -145,6 +145,58 @@ class Desktop(unittest.TestCase):
         self.run_sync()
         self.assertEqual(plistlib.loads((self.local / name).read_bytes()), result)
 
+    def test_badge_round_trip(self):
+        self.seed_dock()
+        local = self.local / sync.prefs.ITERM
+        tracked = self.tracked / sync.prefs.ITERM
+        reviewed = {"Name": "Default", "Guid": "00000000-0000-4000-8000-000000000001"}
+        tracked.write_bytes(plistlib.dumps({"New Bookmarks": [reviewed]}))
+        bindings = {"Badge Color": "user.tint", "Badge Color (Light)": "user.light_2",
+                    "Badge Color (Dark)": "user.dark"}
+        profile = {**reviewed, "Badge Text": r"\(user.status_1?)", "Bindings": bindings,
+                   "Badge Color": {"Red Component": 0.5}, "Badge Font": "Helvetica-Bold",
+                   "Badge Max Width": 0.95, "Badge Max Height": 0.25,
+                   "Badge Top Margin": 0, "Badge Right Margin": 3.5}
+        source = dict(profile, Bindings={**bindings, "Tab Color": "user.private"})
+        local.write_bytes(plistlib.dumps({"New Bookmarks": [source]}))
+        self.run_sync("export")
+        expected = {"New Bookmarks": [profile]}
+        self.assertEqual(plistlib.loads(tracked.read_bytes()), expected)
+
+        local.unlink()
+        self.run_sync()
+        self.assertEqual(plistlib.loads(local.read_bytes()), expected)
+        other = {"Guid": "private", "Name": "Local"}
+        profile["Command"] = "local"
+        bindings["Tab Color"] = "user.local"
+        expected["New Bookmarks"].insert(0, other)
+        stale = {**profile, "Badge Text": "old", "Bindings": {"Tab Color": "user.local"}}
+        local.write_bytes(plistlib.dumps({"New Bookmarks": [other, stale]}))
+        for _ in range(2):
+            self.run_sync()
+            self.assertEqual(plistlib.loads(local.read_bytes()), expected)
+
+    def test_unsupported_badges_are_not_shared(self):
+        name = sync.prefs.ITERM
+        reviewed = {"Name": "Default", "Guid": "00000000-0000-4000-8000-000000000001"}
+        local = {**reviewed, "Badge Text": "local", "Badge Font": "Menlo",
+                 "Bindings": {"Badge Color": "user.local"}, "Badge Top Margin": 4}
+        previous = plistlib.dumps({"New Bookmarks": [local]})
+        for text, color in (("literal", "red"), (r"\(user.name)", "user.tint()"),
+                            (r"\(user.fn()?)", "user.tint.extra"),
+                            (r"\(user.a?)\(user.b?)", "user.tint\n"),
+                            (b"opaque", {"expression": "user.tint", "owner": "palette"})):
+            with self.subTest(text=text):
+                unsafe = {**reviewed, "Rows": 42, "Badge Text": text,
+                          "Bindings": {"Badge Color": color, "Tab Color": "user.other"},
+                          "Badge Font": "/private/font", "Badge Max Width": 95,
+                          "Badge Max Height": True, "Badge Right Margin": float("inf"),
+                          "Badge Top Margin": -1}
+                source = plistlib.dumps({"New Bookmarks": [unsafe]})
+                for exporting, base in ((True, reviewed), (False, local)):
+                    result = sync.prefs.render(name, source, previous, exporting)
+                    self.assertEqual(plistlib.loads(result), {"New Bookmarks": [dict(base, Rows=42)]})
+
     def test_profile_roster_survives_missing_portable_fields(self):
         self.seed_dock()
         name = sync.prefs.ITERM
