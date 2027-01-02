@@ -127,22 +127,29 @@ def matches(original):
 def apply(plan, original):
     if not matches(original):
         raise DesktopError("Dock changed before rebuild")
+    step = "dockutil --remove"
     try:
         command("dockutil", "--no-restart", "--remove", "all")
-        for args in plan:
+        for index, args in enumerate(plan, 1):
+            step = f"dockutil --add #{index}"
             command("dockutil", "--no-restart", *args)
+        step = "killall Dock"
         command("killall", "Dock")
+        step = "Dock verification"
         current = snapshot()
         domain = plistlib.loads(current)
         count = len(domain["persistent-apps"]) + len(domain["persistent-others"])
         if count != len(plan) or parse(manifest(current)) != plan:
             raise DesktopError("Dock verification failed")
-    except (Exception, KeyboardInterrupt):
+    except (Exception, KeyboardInterrupt) as error:
+        # Never include command arguments, stderr or private preference values.
+        if isinstance(error, subprocess.CalledProcessError):
+            step += f" (exit {error.returncode})"
         try:
             command("defaults", "import", "com.apple.dock", "-", data=original)
             command("killall", "Dock")
             if not matches(original):
                 raise DesktopError("Dock restore mismatch")
         except Exception:
-            raise DesktopError("Dock restoration unverified; recover manually") from None
-        raise DesktopError("Dock apply failed; previous domain restored") from None
+            raise DesktopError(f"{step} failed; Dock restoration unverified; recover manually") from None
+        raise DesktopError(f"{step} failed; previous domain restored") from None

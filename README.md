@@ -11,41 +11,36 @@ I try to keep `$HOME` as clean as possible by using [XDG Base Directory Specific
 
 ## Install & Use
 
-Make sure you have Xcode and/or the Command Line Tools are installed first:
-
-```console
-xcode-select --install
-```
-
-Install [Homebrew](https://brew.sh/):
-
-```console
-/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
-```
-
-Clone the repo where you want, I usually do the following:
+Install Xcode or the Command Line Tools first (`xcode-select --install`). Wait for installation
+to finish and check `git --version`. Prefer a manual clone:
 
 ```console
 mkdir -p ~/dev/ladislas
-cd ~/dev/ladislas
-git clone https://github.com/ladislas/dotfiles
-cd dotfiles
+git clone https://github.com/ladislas/dotfiles ~/dev/ladislas/dotfiles
+cd ~/dev/ladislas/dotfiles
 ```
 
-or run the following (only if you are me):
+Stop on failure. If the destination already exists, inspect it before reusing or moving it.
+The optional shortcut below only clones. It returns Git's failure status and runs in a child
+shell, so **your working directory does not change**. After success, run the same `cd` as above.
 
 ```console
-/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/ladislas/dotfiles/main/install.sh)"
+script="$(curl -fsSL https://raw.githubusercontent.com/ladislas/dotfiles/main/install.sh)" && /bin/zsh -f -c "$script"
 ```
 
-Then run the bootstrap process:
+If `/opt/homebrew/bin/brew` is missing, follow the [Homebrew installation instructions](https://brew.sh/).
+For an existing or fresh installation, put it on PATH in **this** terminal:
 
 ```console
-zsh bootstrap.sh [arguments]
+eval "$(/opt/homebrew/bin/brew shellenv)"
+brew --prefix
 ```
+
+Expect `/opt/homebrew`. Bootstrap also checks that prefix before attempting an install for
+`--brew`, `--apps-install` or `--apps-config`. Those domains require `gls` from coreutils.
 
 Choose one preset or one or more explicit domains. Don't mix presets with each other or with domains.
-`--all` no longer applies or exports desktop state. Use `--rsync` on the main Mac or `--apps-config`
+`--all` doesn't change the login shell or apply or export desktop state. Use `--rsync` on the main Mac or `--apps-config`
 on the receiving Mac, never both in one run. See the [desktop workflow](#desktop-state-workflow).
 
 Use `zsh bootstrap.sh --dry-run --all --computer_name=example` to validate the selection and print
@@ -82,39 +77,67 @@ a pass on another image is fixture evidence, not verification on macOS 27 Apple 
 
 Available arguments are:
 
-- `--all --computer_name=xxx` - run every domain except `--apps-config` and `--rsync`
+- `--all --computer_name=xxx` - run every domain except `--login-shell`, `--apps-config` and `--rsync`
 - `--dry-run` - validate and print the ordered plan without running it
 - `--force` - skip only the `--all` confirmation, not validation
 - `--ci` - run `--hello --git --nvim --data --dev`. This preset does not set the `CI` environment
   variable, and setting `CI` does not select the preset.
-- `--verbose` or `-v` - print `stderr` message of failed commands
-- `-vv` - print `stdout` & `stderr` messages
+- `--verbose` or `-v` - also show captured output for optional failures
+- `-vv` - also show captured output for successful commands
+
+Fatal errors stop setup and show diagnostics at every level. Optional failures appear in
+the warning summary and do not by themselves make bootstrap exit nonzero.
 
 Selected domains run once in this fixed order, regardless of argument order or repeated flags:
 
-`--hello` → `--brew` → `--apps-install` → `--apps-config` → `--zsh` → `--git` → `--nvim` →
-`--data` → `--dev` → `--macos --computer_name=xxx` → `--rsync`
+`--hello` → `--brew` → `--apps-install` → `--apps-config` → `--zsh` → `--login-shell` → `--git` →
+`--nvim` → `--data` → `--dev` → `--macos --computer_name=xxx` → `--rsync`
 
 > <https://github.com/ladislas/dotfiles/blob/main/bootstrap.sh>
 
 ### Recommended Order
 
+Review the package scripts before running them. Run one step at a time; stop on errors and
+check warnings before continuing. For an existing installation, read the
+[Git and Zsh migration notes](#local-git-and-zsh-configuration) first.
+
 ```bash
-# check if things work
-zsh bootstrap.sh --hello
+/bin/zsh -f bootstrap.sh --hello
+/bin/zsh -f bootstrap.sh --brew
+gls --version
+/opt/homebrew/bin/zsh --version
+/bin/zsh -f bootstrap.sh --zsh --git
 
-# then zsh + git
-zsh bootstrap.sh --zsh --git
+# Optional: select Homebrew zsh for future logins. Neither preset does this.
+/bin/zsh -f bootstrap.sh --login-shell
 
-# start with brew + apps
-zsh bootstrap.sh --brew --apps-install
-
-# finally macos
-zsh bootstrap.sh --macos --computer_name=xxx
-
-# the rest is only needed if you are me
-zsh bootstrap.sh --apps-config --dev --data --nvim
+# Choose only the remaining domains you need.
+/bin/zsh -f bootstrap.sh --apps-install
+/bin/zsh -f bootstrap.sh --macos --computer_name=xxx
+/bin/zsh -f bootstrap.sh --dev --data --nvim
 ```
+
+For desktop state, use the separate [desktop workflow](#desktop-state-workflow).
+
+### Recovering a partial setup
+
+- If a required tool is missing, check `brew --prefix` and PATH first. Repair the missing
+  tool (for example, `brew install zsh`) and verify its executable before retrying.
+- `--zsh` installs configuration without sudo or account changes. `--login-shell` separately
+  checks the executable, its exact line in `/etc/shells` and the account's `UserShell`.
+  Only registration needs sudo. After a failed change, check
+  `dscl . -read "/Users/$(id -un)" UserShell`, then retry just `--login-shell`.
+  Registration alone is not selection. Start a new login session to use the new shell.
+- `--nvim` clones recursively into a temporary sibling of
+  `${XDG_CONFIG_HOME:-$HOME/.config}/nvim`. After a failed clone, fix the reported error and
+  retry `--nvim`. After interruption, inspect any leftover `.nvim.*` directory first.
+  Existing directories (including links to directories) are skipped **without verification**.
+  Files and broken links stop setup. Inspect and back up any existing entry, including
+  partial checkouts from older versions. Repair it yourself or move it aside before retrying;
+  bootstrap never resets an existing checkout.
+- A failed domain does not undo earlier steps. Restore a missing script from the intended
+  checkout before retrying. For Dock failures, check the reported operation and restoration
+  status and follow the [desktop recovery instructions](#desktop-state-workflow).
 
 ## Brew casks/formulae
 
@@ -153,7 +176,7 @@ Do not use `git config --global` while the old Git directory link is still in pl
   Git reads `~/.gitconfig` last. Keep local overrides there or after the include;
   leave the managed header first. Verify the files and effective signing settings
   privately before committing. Keys and passphrases are not installed.
-- Run `zsh bootstrap.sh --zsh` for shell setup (including login-shell setup).
+- Run `zsh bootstrap.sh --zsh` to install shell configuration only.
   The shared directory remains linked. Edit `${XDG_CONFIG_HOME:-$HOME/.config}/zsh-local/local.zsh`,
   not the link. Bootstrap copies a regular legacy `zsh/local.zsh` there only if absent.
   An explicit `ZSH_LOCAL_RC` wins, even when its file is missing. Otherwise only the

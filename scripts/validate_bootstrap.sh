@@ -7,6 +7,9 @@ redirect="$home"
 mkdir -p "$home"
 env -i HOME="$home" TMPDIR="$work/tmp" PATH=/usr/bin:/bin /bin/bash "$root/scripts/test_bootstrap_selection.sh"
 
+echo 'Fresh prefix, login shell and failure reporting'
+env -i PATH="$work/bin:/usr/bin:/bin" /bin/bash -p "$root/scripts/test_bootstrap_retries.sh"
+
 echo 'Portable configuration and staging isolation'
 env -i PATH=/usr/bin:/bin /bin/bash "$root/scripts/test_portable_config.sh"
 
@@ -72,11 +75,32 @@ done
 echo 'Offline Neovim rerun'
 home="$work/nvim"
 redirect="$home"
-for phase in first second; do
-  bootstrap --nvim || { diagnostics; fail "nvim ($phase)"; }
-done
-[[ -d $home/.config/nvim && $(<"$work/tmp/clones") == clone ]] || fail 'expected one clone'
-grep -q 'Neovim config already exists' "$work/output" || fail 'missing skip message'
+nvim="$home/.config/nvim"
+touch "$work/tmp/submodule-failure"
+reject 'submodule checkout failed' --nvim
+grep -q 'exit 31' "$work/output" || fail 'lost clone status'
+[[ ! -e $nvim && ! -L $nvim ]] || fail 'published partial clone'
+if compgen -G "$home/.config/.nvim.*" >/dev/null; then fail 'abandoned partial clone'; fi
+rm "$work/tmp/submodule-failure"
+bootstrap --nvim || fail 'retry failed'
+[[ $(<"$nvim/init.lua") == installed ]] || fail 'missing completed checkout'
+bootstrap --nvim || fail 'rerun failed'
+grep -q 'unverified' "$work/output" || fail 'missing skip message'
+
+mv "$nvim" "$home/installed"
+mkdir "$nvim"
+echo custom >"$nvim/init.lua"
+bootstrap --nvim || fail 'custom directory rejected'
+[[ $(<"$nvim/init.lua") == custom ]] && grep -q 'unverified' "$work/output" || fail 'custom config'
+mv "$nvim" "$home/custom"
+echo original >"$nvim"
+reject 'Not a directory' --nvim
+[[ $(<"$nvim") == original ]] || fail 'replaced file'
+rm "$nvim"
+ln -s missing "$nvim"
+reject 'Not a directory' --nvim
+[[ $(readlink "$nvim") == missing ]] || fail 'replaced broken link'
+[[ $(wc -l <"$work/tmp/clones") -eq 2 ]] || fail 'expected two clone attempts'
 
 reject 'Unsupported args: --brew' --brew
 reject 'Unrecognized argument: --wat' --wat
