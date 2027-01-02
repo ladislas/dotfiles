@@ -95,32 +95,82 @@ function link_zsh_config {
 	try safe_link "$DOTFILES_DIR/zsh" "${XDG_CONFIG_HOME:-$HOME/.config}/zsh"
 }
 
+function write_git_config {
+	printf '%s\n' '# dotfiles: shared Git defaults' '[include]' '    path = dotfiles.inc' || return 1
+	if [[ -f "$1" ]]; then cat "$1"; fi
+}
+
+function check_git_include {
+	local file="$1"
+	[[ "$(/usr/bin/head -n 3 "$file")" == "$(write_git_config '')" ]] || return 1
+	# Git must parse exactly one managed include, before any user overrides.
+	[[ "$(managed_git_includes "$file")" == dotfiles.inc ]]
+}
+
+function managed_git_includes {
+	/usr/bin/git config --file "$1" --no-includes --get-all include.path '^(\./)*dotfiles\.inc$' 2>/dev/null
+}
+
+function prepare_git_dir {
+	local shared="$1" dir="$2" item
+	mkdir -m 700 "$dir" || return 1
+	ln -s "$shared/config" "$dir/dotfiles.inc" || return 1
+	for item in shortcuts.sh ignore gitattributes; do
+		[[ -f "$shared/$item" ]] && ln -s "$shared/$item" "$dir/$item" &&
+			[[ "$dir/$item" -ef "$shared/$item" ]] || return 1
+	done
+	write_git_config '' > "$dir/config" && chmod 600 "$dir/config" &&
+		[[ "$dir/dotfiles.inc" -ef "$shared/config" ]] && check_git_include "$dir/config" &&
+		/usr/bin/git config --file "$dir/config" --includes --list >/dev/null 2>&1
+}
+
 # A real XDG config keeps global writes local. Git reads ~/.gitconfig afterwards.
 function install_git_config {
 	local shared="$1" dir="$2" file="$2/config" global="$HOME/.gitconfig" item first
+	local managed=false
 	if in_sandbox; then
 		check_redirected_paths "${dir:h}" || return 1
 	fi
 	[[ "${dir:h:A}" != "${DOTFILES_DIR:A}"/* && "${dir:h:A}" != "${DOTFILES_DIR:A}" ]] || return 1
 	[[ "${global:A}" != "${DOTFILES_DIR:A}"/* ]] || return 1
+	[[ -f "$shared/config" && -r "$shared/config" && -s "$shared/config" ]] || {
+		print -ru2 -- "Restore the shared git/config before installing dotfiles.inc."
+		return 1
+	}
 	if [[ -L "$dir" ]]; then
 		[[ "$dir" -ef "$shared" ]] || return 1
 		install_entry "$shared" "$dir" git-dir || return 1
+		return 0
 	fi
 	mkdir -p "$dir" || return 1
 	[[ ! -L "$file" && ( ! -e "$file" || -f "$file" ) ]] || return 1
+	if [[ -f "$file" ]]; then
+		IFS= read -r first < "$file" || true
+		if [[ "$first" == '# dotfiles: shared Git defaults' ]] ||
+			managed_git_includes "$file" >/dev/null; then
+			if ! check_git_include "$file"; then
+				print -ru2 -- "Restore this header exactly once before local settings, then retry:"
+				write_git_config '' >&2
+				return 1
+			fi
+			managed=true
+		fi
+	fi
 	safe_link "$shared/config" "$dir/dotfiles.inc" || return 1
+	[[ "$dir/dotfiles.inc" -ef "$shared/config" ]] || return 1
 	for item in shortcuts.sh ignore gitattributes; do
 		if [[ ( "$item" == ignore || "$item" == gitattributes ) && -f "$dir/$item" ]]; then
 			continue
 		fi
 		safe_link "$shared/$item" "$dir/$item" || return 1
 	done
-	if [[ -f "$file" ]]; then
-		IFS= read -r first < "$file" || true
-		[[ "$first" != '# dotfiles: shared Git defaults' ]] || return 0
+	if ! $managed; then
+		install_entry "$shared/config" "$file" git-config || return 1
 	fi
-	install_entry "$shared/config" "$file" git-config
+	/usr/bin/git config --file "$file" --includes --list >/dev/null 2>&1 || {
+		print -ru2 -- "Check the local Git config and dotfiles.inc for syntax or include errors."
+		return 1
+	}
 }
 
 function safe_link {
@@ -157,14 +207,11 @@ function install_entry {
 	{
 		case "$kind" in
 			link) ln -s "$source_path" "$slot/new" || return 1 ;;
-			git-dir) mkdir -m 700 "$slot/new" || return 1 ;;
+			git-dir) prepare_git_dir "$source_path" "$slot/new" || return 1 ;;
 			zsh-local)
 				cat "$source_path" > "$slot/new" && chmod 600 "$slot/new" || return 1 ;;
 			git-config)
-				(
-					printf '%s\n' '# dotfiles: shared Git defaults' '[include]' '    path = dotfiles.inc' || exit 1
-					if [[ -f "$target_path" ]]; then cat "$target_path"; fi
-				) > "$slot/new" || return 1
+				write_git_config "$target_path" > "$slot/new" || return 1
 				chmod 600 "$slot/new" || return 1 ;;
 		esac
 		if $conflict; then
@@ -185,6 +232,9 @@ function install_entry {
 		if [[ -L "$slot/new" || -f "$slot/new" ]]; then
 			rm -f "$slot/new"
 		elif [[ -d "$slot/new" ]]; then
+			if [[ "$kind" == git-dir ]]; then
+				rm -f "$slot/new"/{config,dotfiles.inc,shortcuts.sh,ignore,gitattributes}
+			fi
 			rmdir "$slot/new"
 		fi
 		if [[ ! -e "$slot/original" && ! -L "$slot/original" ]]; then

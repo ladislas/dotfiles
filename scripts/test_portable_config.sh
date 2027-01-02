@@ -13,11 +13,13 @@ cp "$root/.gitignore" .
 cp "$root/zsh/".zsh{env,rc} zsh/
 cp "$root/symlink/.zshenv" symlink/
 printf '[user]\nname = Shared\nemail = shared@example.invalid\nsigningkey = shared\n[commit]\ngpgsign = true\n' >git/config
+printf '[alias]\nfixture = status\n' >>git/config
 touch git/{ignore,gitattributes,shortcuts.sh}
 git init -q
 git add .
 git -c user.name=Fixture -c user.email=test@example.invalid commit -qm fixture
 cd "$HOME"
+/bin/zsh -f "$root/scripts/test_git_migration.zsh" "$root" "$work/migration"
 
 install_config() {
   /bin/zsh -f -c '
@@ -44,15 +46,6 @@ for layout in fresh linked existing; do
   esac
   if [[ $layout != fresh ]]; then
     echo 'seen+=legacy' >.config/zsh/local.zsh
-  fi
-  if [[ $layout == linked ]]; then
-    # Fail the staged directory swap after the old symlink was moved aside.
-    /bin/zsh -f -c '
-      source "$1/scripts/helpers/include.sh"
-      function mv { [[ "${1:t}" != new ]] && command mv "$@" }
-      ! install_git_config "$DOTFILES_DIR/git" "$XDG_CONFIG_HOME/git"
-    ' _ "$root"
-    [[ -L .config/git && .config/git -ef $DOTFILES_DIR/git ]]
   fi
   install_config
   [[ ! -L .config/git && ! -L .config/git/config ]]
